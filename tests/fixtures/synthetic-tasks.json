@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "task_set_version": "TS-0001",
+  "kind": "synthetic",
+  "synthetic": true,
+  "tasks": [
+    {"case_id": "SYN-0001", "task_group": "X", "split": "demo", "difficulty": "low", "goal": "schedule", "style": "neutral", "relationship": "friends"},
+    {"case_id": "SYN-0002", "task_group": "Y", "split": "demo", "difficulty": "medium", "goal": "clarify", "style": "polite", "relationship": "colleagues"},
+    {"case_id": "SYN-0003", "task_group": "Z", "split": "demo", "difficulty": "high", "goal": "boundary", "style": "neutral", "relationship": "unspecified"},
+    {"case_id": "SYN-0004", "task_group": "Z", "split": "demo", "difficulty": "high", "goal": "coordinate", "style": "casual", "relationship": "colleagues"}
+  ]
+}

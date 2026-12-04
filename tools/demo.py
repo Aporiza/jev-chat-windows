@@ -1,16 +1,9 @@
 # -*- coding: utf-8 -*-
-"""端到端冒烟：截图里那段真实对话跑一遍完整链，打印判断 + 排好序的候选。
+"""旧在线冒烟示例（不是实验数据），会实际调用用户配置的模型服务。
 
-链路是三段式：Jev 判断（7 道题） → 带着判断起草 3 条 → Jev 排序，两次 Jev 调用。
-
-全程只要两把 key：判断一把 JEV_API_KEY（OpenRouter 或 TypeSafe 的），起草一把 LLM_API_KEY。
-
-    set JEV_API_KEY=...   &  set LLM_API_KEY=...    (Windows)
-    export JEV_API_KEY=... && export LLM_API_KEY=...(mac/Linux)
-    python tools/demo.py
-
-默认：判断走 OpenRouter，起草走 DeepSeek 官网直连。换别家改下面两个常量
-（可选的来源见 core/providers.py 的两张表）。
+默认通用 judge 复用 LLM_API_KEY；只有 JUDGE_BACKEND="jev" 才额外需要 JEV_API_KEY。
+从仓库根目录执行 python -m tools.demo。请勿把输出当作实证研究。
+完全离线的 synthetic 演示请用 python -m tools.synthetic_demo。
 """
 from __future__ import annotations
 
@@ -33,6 +26,7 @@ MESSAGES = [
 RELATIONSHIP = "romantic partners"
 PROVIDER = "deepseek"        # 起草来源，见 core.providers.DRAFT_PROVIDERS
 JEV_PROVIDER = "openrouter"  # 判断来源：openrouter 或 typesafe
+JUDGE_BACKEND = "llm"
 
 
 def fmt(name: str, ans: dict) -> str:
@@ -51,7 +45,8 @@ def main() -> int:
     for w, t in MESSAGES:
         print(f"  {w}: {t}")
     try:
-        r = analyze(MESSAGES, RELATIONSHIP, provider=PROVIDER, jev_provider=JEV_PROVIDER)
+        r = analyze(MESSAGES, RELATIONSHIP, provider=PROVIDER, jev_provider=JEV_PROVIDER,
+                    judge_backend=JUDGE_BACKEND)
     except JevError as e:
         print(f"\n失败: {e}")
         return 1
@@ -74,8 +69,8 @@ def main() -> int:
 
     u = r["usage"]
     if u:
-        print(f"\nJev 用量 {u}")
-    print("\n期望核对: true_intent≈confirm_you_care, best_action≈check_history, danger_level 中高档")
+        print(f"\n判断阶段服务报告用量 {u}")
+    print("\n请人工核对事实和引用；不能从此例确定对方真实心理。")
     return 0
 
 

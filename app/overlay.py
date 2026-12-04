@@ -197,7 +197,8 @@ class _ReplyCard(_Surface):
 
 class Overlay:
     def __init__(self, on_fill, on_toggle_capture=None, on_target_change=None, result_of=None,
-                 on_toggle_debug=None, can_fill=None, on_settings_saved=None):
+                 on_toggle_debug=None, can_fill=None, on_settings_saved=None,
+                 on_research_action=None, on_research_event=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
         on_target_change(会话名, 人名) → 用户在群里挑了回复对象。
         on_toggle_debug(开不开) → 开关调试视图那个独立窗口。"""
@@ -211,6 +212,9 @@ class Overlay:
         self.result_of = result_of
         self.can_fill = can_fill or (lambda result: True)
         self.on_settings_saved = on_settings_saved
+        self.on_research_action = on_research_action
+        self.on_research_event = on_research_event
+        self._research_active = False
         self._result = None
         self._preferences_chat = ""
         self.cands = []
@@ -386,6 +390,7 @@ class Overlay:
         body.addWidget(self.targetRow)
         self.status = _label("", 12, _MUTED)
         body.addWidget(self.status)
+        self._build_research(body)
         self.progress = IndeterminateProgressBar()
         self.progress.setFixedHeight(3)
         self.progress.hide()
@@ -416,7 +421,7 @@ class Overlay:
         insight_box.addWidget(self.summary)
         self.intent = _label("", 12, _MUTED)
         insight_box.addWidget(self.intent)
-        bind(self.insight, "根据当前聊天片段推测，可能理解有偏差。紧张度为 0–9 的参考评分。", "setToolTip")
+        bind(self.insight, "根据当前聊天片段提出暂定建议；引用出处可核对，但解释仍可能错误，不代表心理测量。", "setToolTip")
         self.insight.hide()
         body.addWidget(self.insight)
 
@@ -462,13 +467,207 @@ class Overlay:
         self._history_title()
         body.addStretch(1)
 
+    def _build_research(self, body):
+        from core.research import ORDERS
+
+        self.researchButton = PushButton("研究模式（默认关闭）")
+        body.addWidget(self.researchButton)
+        self.researchPanel = _Surface()
+        box = QVBoxLayout(self.researchPanel)
+        box.addWidget(_label("仅在知情同意后开启。记录匿名编号、时间和操作元数据；不记录聊天、截图、候选或纠正原文。模型仍接收生成所需文本。可随时退出；复制/填入不表示已发送或成功。", 12))
+        self.researchConsent = CheckBox("我已阅读研究协议并同意本地元数据记录")
+        box.addWidget(self.researchConsent)
+        self.researchOrder = ComboBox()
+        self.researchOrder.addItems(list(ORDERS))
+        box.addWidget(_label("按研究者分配的平衡顺序选择（不自动随机）", 12))
+        box.addWidget(self.researchOrder)
+        self.taskPath = LineEdit()
+        self.taskPath.setPlaceholderText("脱敏任务清单 JSON 的本地路径（不写日志）")
+        box.addWidget(self.taskPath)
+        self.importTasks = PushButton("导入任务清单")
+        self.importTasks.clicked.connect(lambda: self._research_action("import_tasks", path=self.taskPath.text()))
+        box.addWidget(self.importTasks)
+        self.taskInfo = _label("尚未导入任务清单；不能开始研究", 12)
+        box.addWidget(self.taskInfo)
+        self.taskChoice = ComboBox()
+        box.addWidget(self.taskChoice)
+        self._task_ids = []
+        self._task_manifest = None
+        self.taskBaseline = _label("", 12)
+        box.addWidget(self.taskBaseline)
+        self.taskChoice.currentIndexChanged.connect(lambda _: self._show_task_baseline())
+        self.modelRef = LineEdit()
+        self.modelRef.setPlaceholderText("模型人工登记编号 MODEL-0001")
+        self.revisionRef = LineEdit()
+        self.revisionRef.setPlaceholderText("实际模型版本登记 REV-0001")
+        self.judgeModelRef = LineEdit()
+        self.judgeModelRef.setPlaceholderText("仅 Jev：MODEL-0002")
+        self.judgeRevisionRef = LineEdit()
+        self.judgeRevisionRef.setPlaceholderText("仅 Jev：REV-0001")
+        for widget in (self.modelRef, self.revisionRef, self.judgeModelRef, self.judgeRevisionRef):
+            box.addWidget(widget)
+        box.addWidget(_label("编号须对应研究者受控模型版本登记表；程序不记录模型原文、key 或端点。", 12))
+        row = QHBoxLayout()
+        self.researchStart = PushButton("开启研究会话")
+        self.researchStop = PushButton("退出研究")
+        row.addWidget(self.researchStart)
+        row.addWidget(self.researchStop)
+        box.addLayout(row)
+        self.researchStatus = _label("正常使用：不记录研究日志", 12)
+        box.addWidget(self.researchStatus)
+        self.conditionBox = ComboBox()
+        self.conditionBox.addItems(["A 人工（不调用模型）", "B 普通 AI", "C 可解释可纠正 AI"])
+        self.conditionBox.setEnabled(False)
+        box.addWidget(self.conditionBox)
+        trial_row = QHBoxLayout()
+        self.trialStart = PushButton("开始试次")
+        self.trialAbort = PushButton("中断试次")
+        trial_row.addWidget(self.trialStart)
+        trial_row.addWidget(self.trialAbort)
+        box.addLayout(trial_row)
+        self.correctionPanel = QWidget()
+        correction = QVBoxLayout(self.correctionPanel)
+        correction.setContentsMargins(0, 0, 0, 0)
+        self.correctionGoal = LineEdit()
+        self.correctionGoal.setPlaceholderText("纠正沟通目标（仅本试次内存，空白清除）")
+        self.correctionStyle = LineEdit()
+        self.correctionStyle.setPlaceholderText("纠正语气（仅本试次内存，空白清除）")
+        self.correctButton = PushButton("应用纠正并重新生成")
+        for widget in (self.correctionGoal, self.correctionStyle, self.correctButton):
+            correction.addWidget(widget)
+        self.correctionPanel.hide()
+        box.addWidget(self.correctionPanel)
+        self.manualEdit = PushButton("记录一次手工修改（不采集修改文字）")
+        box.addWidget(self.manualEdit)
+        self.outcomeBox = ComboBox()
+        self.outcomeBox.addItems(["任务结果：未知 / 不愿回答", "任务成功（本人确认）", "任务失败（本人确认）"])
+        self.adoptionBox = ComboBox()
+        self.adoptionBox.addItems(["建议采纳：未知 / 不适用", "最终回复采纳了建议", "最终回复未采纳建议"])
+        self.errorBox = ComboBox()
+        self.errorBox.addItems(["所选候选错误：未知", "所选候选有错误（自报）", "所选候选无错误（自报）"])
+        self.outcomeReference = _label("未选候选：自报错误采纳未知", 12)
+        box.addWidget(self.outcomeReference)
+        self._outcome_ref = None
+        self.finalContent = ComboBox()
+        self.finalContent.addItems(["最终实际内容：未知", "本人确认原样采用所选候选", "修改后采用（错误归属未知）", "本人确认未采用所选候选"])
+        box.addWidget(self.finalContent)
+        box.addWidget(_label("自报错误采纳仅针对下方所指轮次/候选与最终实际内容；不回溯套用到旧轮次。", 12))
+        for widget in (self.outcomeBox, self.adoptionBox, self.errorBox):
+            box.addWidget(widget)
+        self.confirmOutcome = PushButton("明确确认上述结果并结束试次")
+        box.addWidget(self.confirmOutcome)
+        export = PushButton("导出最近会话 CSV（本地 research-data）")
+        box.addWidget(export)
+        body.addWidget(self.researchPanel)
+        self.researchPanel.hide()
+        self.researchButton.clicked.connect(lambda: self.researchPanel.setVisible(self.researchPanel.isHidden()))
+        self.researchStart.clicked.connect(lambda: self._research_action(
+            "start", consent=self.researchConsent.isChecked(), order=ORDERS[self.researchOrder.currentIndex()],
+            model_ref=self.modelRef.text(), revision_ref=self.revisionRef.text(),
+            judge_model_ref=self.judgeModelRef.text(), judge_revision_ref=self.judgeRevisionRef.text()))
+        self.researchStop.clicked.connect(lambda: self._research_action("stop"))
+        self.conditionBox.currentIndexChanged.connect(
+            lambda i: self._research_action("condition", condition=("A", "B", "C")[i]))
+        self.trialStart.clicked.connect(lambda: self._research_action(
+            "begin", case_id=self._task_ids[self.taskChoice.currentIndex()] if self._task_ids else None))
+        self.trialAbort.clicked.connect(lambda: self._research_action("abort"))
+        self.correctButton.clicked.connect(lambda: self._research_action(
+            "correct", goal=self.correctionGoal.text(), style=self.correctionStyle.text()))
+        self.manualEdit.clicked.connect(lambda: self._research_action("manual_edit"))
+        self.confirmOutcome.clicked.connect(lambda: self._research_action(
+            "confirm", success=(None, True, False)[self.outcomeBox.currentIndex()],
+            adopted=(None, True, False)[self.adoptionBox.currentIndex()],
+            suggestion_error=(None, True, False)[self.errorBox.currentIndex()],
+            generation_id=self._outcome_ref[0] if self._outcome_ref else None,
+            candidate_index=self._outcome_ref[1] if self._outcome_ref else None,
+            final_content=("unknown", "verbatim", "edited", "not_used")[self.finalContent.currentIndex()]))
+        export.clicked.connect(lambda: self._research_action("export"))
+        for widget in (self.researchStop, self.trialStart, self.trialAbort, self.manualEdit,
+                       self.confirmOutcome, self.outcomeBox, self.adoptionBox, self.errorBox, self.finalContent):
+            widget.setEnabled(False)
+
+    def _research_action(self, action, **values):
+        if self.on_research_action:
+            self.on_research_action(action, **values)
+
+    def set_task_manifest(self, manifest):
+        self._task_manifest = manifest
+        self._task_ids = [t.case_id for t in manifest.tasks]
+        self.taskChoice.clear()
+        self.taskChoice.addItems(self._task_ids)
+        self.taskInfo.setText(f"{manifest.version} · {manifest.kind} · {len(manifest.tasks)} 例 · "
+                              + ("SYNTHETIC 演示，不是真实任务" if manifest.synthetic else "已导入任务元数据（内容需人工核对）"))
+        self._show_task_baseline()
+
+    def _show_task_baseline(self):
+        from core.study import GOALS, STYLES
+        idx = self.taskChoice.currentIndex()
+        if self._task_manifest and 0 <= idx < len(self._task_ids):
+            task = self._task_manifest.get(self._task_ids[idx])
+            self.taskBaseline.setText(f"任务组 {task.task_group} · 难度 {task.difficulty} · {task.split}\n"
+                                      f"统一目标：{GOALS[task.goal]}\n统一语气：{STYLES[task.style]}")
+
+    def clear_outcome_reference(self):
+        self._outcome_ref = None
+        self.outcomeReference.setText("未选当前轮候选：自报错误采纳未知")
+        for widget in (self.adoptionBox, self.errorBox, self.finalContent):
+            widget.setCurrentIndex(0)
+            widget.setEnabled(False)
+
+    def set_outcome_reference(self, generation_id, index, text):
+        self._outcome_ref = (generation_id, index)
+        self.outcomeReference.setText(f"当前轮 {generation_id[:8]} · 候选 {index + 1}（仅内存显示）：\n{text}")
+        for widget in (self.adoptionBox, self.errorBox, self.finalContent):
+            widget.setCurrentIndex(0)
+            widget.setEnabled(True)
+
+    def set_research_state(self, session):
+        self._research_active = session.active
+        active, trial = session.active, bool(session.trial)
+        self.researchStart.setEnabled(not active)
+        self.researchStop.setEnabled(active)
+        self.researchConsent.setEnabled(not active)
+        self.researchOrder.setEnabled(not active)
+        for widget in (self.taskPath, self.importTasks, self.modelRef, self.revisionRef,
+                       self.judgeModelRef, self.judgeRevisionRef):
+            widget.setEnabled(not active)
+        self.taskChoice.setEnabled(not trial)
+        self.conditionBox.blockSignals(True)
+        self.conditionBox.setCurrentIndex(("A", "B", "C").index(session.condition) if active else 0)
+        self.conditionBox.blockSignals(False)
+        self.conditionBox.setEnabled(active)
+        self.trialStart.setEnabled(active and not trial)
+        for widget in (self.trialAbort, self.manualEdit, self.confirmOutcome, self.outcomeBox):
+            widget.setEnabled(trial)
+        self.clear_outcome_reference()
+        self.correctionPanel.setVisible(trial and session.condition == "C")
+        if not trial:
+            self.correctionGoal.clear()
+            self.correctionStyle.clear()
+        for widget in (self.outcomeBox, self.adoptionBox, self.errorBox):
+            widget.setCurrentIndex(0)
+        self.saveButton.setEnabled(not active)
+        self.draft.fetchButton.setEnabled(not active)
+        self.targetBox.setEnabled(not active)
+        self._sync_model_fields()
+        self.researchStatus.setText(
+            f"研究 {session.condition} · 顺序 {session.order} · 匿名 {session.participant[:8]} · "
+            + (f"试次 {session.trial[:8]}" if trial else "试次未开始（不生成）")
+            + f"；实际区块 {session.block} / 位置 {session.position}；profile {session.profile[:12]}"
+            if active else "正常使用：不记录研究日志")
+        self.researchButton.setText("研究已开启（元数据记录）" if active else "研究模式（默认关闭）")
+
+    def _record_selection(self, index):
+        if self.on_research_event:
+            self.on_research_event("select", self._result, candidate_index=index)
+
     def _build_settings(self):
         self.settingsPage, body = self._scroll_page()
         heading = QHBoxLayout()
         heading.addWidget(_tool(FIF.RETURN, "返回回复建议", self._back_home))
         heading.addWidget(_tlabel("设置", 23, "#24382d", True), 1)
         body.addLayout(heading)
-        body.addWidget(_tlabel("调整关系背景，配置判断和起草用的两个模型。", 13, _MUTED))
+        body.addWidget(_tlabel("通用判断复用语言模型配置；Jev 为可选兼容。研究会话期间配置冻结。", 13, _MUTED))
         preference = _Surface()
         box = QVBoxLayout(preference)
         box.setContentsMargins(16, 16, 16, 18)
@@ -560,9 +759,14 @@ class Overlay:
         box.addWidget(_tlabel("模型", 16, "#304c3c", True))
         self._fetched = _Fetched()
         self._fetched.done.connect(self._models_fetched)
+        box.addWidget(_label("判断后端", 13))
+        self.judgeBackend = ComboBox()
+        self.judgeBackend.addItems(["通用 LLM（复用起草配置，无需 Jev）", "Jev（可选兼容）"])
+        self.judgeBackend.currentIndexChanged.connect(lambda _: self._sync_model_fields())
+        box.addWidget(self.judgeBackend)
         self.jev = self._model_group(box, "判断 · Jev", "jev", providers.JEV_PROVIDERS)
         box.addWidget(self._hint(
-            "判断意图、紧张度，并给三条候选排序。两家给的是同一个 Jev，必填。"
+            "仅选择 Jev 后端时需要此配置；通用 LLM 不使用 Jev 密钥。"
         ))
         self.draft = self._model_group(box, "起草 · 语言模型", "draft", providers.DRAFT_PROVIDERS)
         box.addWidget(self._hint(
@@ -682,19 +886,25 @@ class Overlay:
         for group in (self.jev, self.draft):
             provider = self._provider_of(group)
             name = group.table[provider].name
-            configured = bool(group.stored_key())
+            configured = bool(group.stored_key()) if group.kind != "jev" or self.judgeBackend.currentIndex() == 1 else False
             bind(group.keyState, "已配置" if configured else "未配置")
             bind(group.keyEdit, "已配置，留空保留" if configured else
                  lambda name=name: T("输入 {name} API 密钥").format(name=name), "setPlaceholderText")
             if self._compact:
                 name = group.providerBox.fontMetrics().elidedText(name, Qt.ElideRight, 180)
             group.providerBox.setText(name)
+            if group.kind == "jev":
+                enabled = self.judgeBackend.currentIndex() == 1
+                for widget in (group.providerBox, group.keyEdit, group.modelBox, group.fetchButton):
+                    widget.setEnabled(enabled and not self._research_active)
         custom = self._provider_of(self.draft) in providers.CUSTOM
         self.baseLabel.setVisible(custom)
         self.baseEdit.setVisible(custom)
 
     def _fetch_models(self, group):
         """「获取模型」：拿填的 key（没填就拿存的）去问接口，网络调用丢后台线程。"""
+        if self._research_active:
+            return  # A 不允许从设置页发起模型调用，B/C 的配置也已冻结。
         provider = self._provider_of(group)
         custom = group.kind == "draft" and provider in providers.CUSTOM
         base = self.baseEdit.text().strip() if custom else None
@@ -727,7 +937,8 @@ class Overlay:
 
     def _models_fetched(self, group, models, reason):
         """回到主线程：填进下拉框，原来选中的还在列表里就留着。"""
-        group.fetchButton.setEnabled(True)
+        group.fetchButton.setEnabled(not self._research_active and
+                                     (group.kind != "jev" or self.judgeBackend.currentIndex() == 1))
         if not models:
             bind(group.status, reason or "获取失败，检查密钥、网络或 Base URL")
             return
@@ -766,6 +977,7 @@ class Overlay:
     def _load_settings(self):
         self._load_preferences()
         self.contextBox.setValue(settings.context())
+        self.judgeBackend.setCurrentIndex(1 if settings.judge_backend() == "jev" else 0)
         self.targetSwitch.setChecked(settings.reply_target())
         self._set_group(self.jev, settings.jev_provider(), settings.jev_model())
         self._set_group(self.draft, settings.draft_provider(), settings.draft_model())
@@ -777,6 +989,9 @@ class Overlay:
         self.settingsFeedback.hide()
 
     def _save(self):
+        if self._research_active:
+            self._settings_feedback("研究会话已冻结配置，请先退出研究再修改。", error=True)
+            return
         relationship = _RELATIONSHIPS[self.relationshipBox.currentIndex()][1]
         relationship = relationship or self.relEdit.text().strip()
         jev_provider = self._provider_of(self.jev)
@@ -791,6 +1006,8 @@ class Overlay:
             self.baseEdit.setFocus()
             return
         for group, provider in ((self.jev, jev_provider), (self.draft, draft_provider)):
+            if group.kind == "jev" and self.judgeBackend.currentIndex() == 0:
+                continue
             name = group.table[provider].name
             if not group.keyEdit.text().strip() and not group.stored_key():
                 self._settings_feedback(lambda group=group:
@@ -803,6 +1020,7 @@ class Overlay:
                 return
         try:
             settings.save(relationship, self.contextBox.value(),
+                          judge_backend_text="jev" if self.judgeBackend.currentIndex() == 1 else "llm",
                           jev_provider_text=jev_provider,
                           jev_key_text=self.jev.keyEdit.text().strip() or None,
                           jev_model_text=self.jev.modelBox.text().strip(),
@@ -874,6 +1092,7 @@ class Overlay:
         if self._busy or not self.can_fill(self._result) or index >= len(self.cands):
             return
         try:
+            self._record_selection(index)
             if self.on_fill(self.cands[index]) is False:
                 self.set_status("正在核验当前聊天窗口和输入框…", "busy")
                 return
@@ -890,6 +1109,9 @@ class Overlay:
         if index >= len(self.cands):
             return
         self.app.clipboard().setText(self.cands[index])
+        self._record_selection(index)
+        if self.on_research_event:
+            self.on_research_event("copy", self._result, candidate_index=index)
         self.set_status("回复已复制，可粘贴并修改。", "success")
 
     def _capture_toggled(self, on):
@@ -1171,7 +1393,7 @@ class Overlay:
         # 按概率降序排，推荐位（API 给的 choice）强制第一，同分按原索引
         order = sorted(range(len(self.cands)), key=lambda i: (i != best, -(scores[i] or 0), i))
         for position, index in enumerate(order):
-            card = _ReplyCard(self, index, recommended=index == best, number=position, score=scores[index])
+            card = _ReplyCard(self, index, recommended=index == best, number=position + 1, score=None)
             card.set_available(self._current)
             self.replyBox.addWidget(card)
             self.cards.append(card)
@@ -1191,7 +1413,18 @@ class Overlay:
         qss = f"BodyLabel {{ color: {color}; background: transparent; }}"
         setCustomStyleSheet(self.tension, qss, qss)
         self.empty.setVisible(not self.cands)
-        self.insight.setVisible(bool(self.cands))
+        explanation = result.get("explanation") or {}
+        if result.get("judge_backend") == "llm" or result.get("condition") == "C":
+            evidence = explanation.get("evidence") or []
+            lines = [f"生成时片段消息 #{item['message']}（{item['from']}）\n"
+                     f"依据：{item['quote']}\n原消息：{item.get('source_text', item['quote'])}" for item in evidence]
+            lines.append("出处已逐字核对；解释仍可能错误。" if evidence else "没有可核对的模型证据。")
+            lines.append(explanation.get("limitations", "不能确认对方真实意图；请人工核对。"))
+            if explanation.get("warning"):
+                lines.append(explanation["warning"])
+            bind(self.intent, "\n".join(lines))
+            bind(self.tension, "不提供心理置信度")
+        self.insight.setVisible(result.get("condition") not in ("A", "B"))
         self.referenceNote.setVisible(bool(self.cands) and not self._compact)
         generated_at = result.get("generated_at")
         updated_at = datetime.fromtimestamp(generated_at).strftime("%H:%M") if generated_at else ""

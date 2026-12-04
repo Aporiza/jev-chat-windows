@@ -158,7 +158,12 @@ def llm_key() -> str:
 def has_llm_key() -> bool:
     return bool(llm_key())
 
-has_key = has_jev_key  # 旧名字：界面上「配没配好」问的就是判断模型这把 key
+def judge_backend() -> str:
+    return "jev" if _read("judge_backend") == "jev" else "llm"
+
+
+def has_key() -> bool:
+    return has_llm_key() and (judge_backend() != "jev" or has_jev_key())
 
 def _preferences(data, title):
     scoped = data.get("chat_preferences")
@@ -194,6 +199,8 @@ class AnalysisSettings:
     draft_base_url: str
     jev_key: str
     llm_key: str
+    judge_backend: str = "llm"
+    condition: str = "normal"
 
 
 def analysis_settings(title):
@@ -208,7 +215,8 @@ def analysis_settings(title):
         jev, str(data.get("jev_model") or JEV_PROVIDERS[jev].default),
         draft, str(data.get("draft_model") or DRAFT_PROVIDERS[draft].default),
         str(data.get("draft_base_url") or "") if draft in CUSTOM else "",
-        jev_key(), llm_key(),
+        jev_key() if data.get("judge_backend") == "jev" else "", llm_key(),
+        "jev" if data.get("judge_backend") == "jev" else "llm",
     )
 
 
@@ -219,11 +227,13 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
          draft_base_url_text: str | None = None, reply_target_on: bool | None = None,
          style_text: str | None = None, thinking_on: bool | None = None,
          check_update_on: bool | None = None, debug_view_on: bool | None = None,
-         preference_title: str = "", goal_text: str | None = None) -> None:
+         preference_title: str = "", goal_text: str | None = None,
+         judge_backend_text: str | None = None) -> None:
     """None 保留当前值。密钥只写进程环境和 HKCU\\Environment。"""
     data = _config()
     for name, value in (
         ("context", None if context_n is None else _context(context_n)),
+        ("judge_backend", judge_backend_text),
         ("jev_provider", jev_provider_text), ("jev_model", jev_model_text),
         ("draft_provider", draft_provider_text), ("draft_model", draft_model_text),
         ("draft_base_url", draft_base_url_text), ("reply_target", reply_target_on),
@@ -259,6 +269,8 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
             os.unlink(path)
     wrote_key = False
     for env, typed in ((JEV_ENV, jev_key_text), (LLM_ENV, llm_key_text)):
+        if env == JEV_ENV and data.get("judge_backend") != "jev" and not typed:
+            continue
         value = typed or ("" if _read_env(env) else _get_key(env))
         if value:
             _set_key(env, value)

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""对话 → Jev 判断 → 起草候选 → Jev 排序。"""
+"""对话 → 可配置判断 → 起草候选 → 排序；共用截止时间及取消检查。"""
 from __future__ import annotations
 
 from math import isfinite
@@ -8,10 +8,12 @@ from threading import BoundedSemaphore, Thread
 from time import monotonic, time
 
 try:
+    from .judge import FALLBACK, LIMITATION, ask_llm
     from .draft import draft_candidates
     from .jev_client import JevError, ask
     from .questions import JUDGE_QUESTIONS, build_rank_question, build_state, guidance_text
 except ImportError:
+    from judge import FALLBACK, LIMITATION, ask_llm
     from draft import draft_candidates
     from jev_client import JevError, ask
     from questions import JUDGE_QUESTIONS, build_rank_question, build_state, guidance_text
@@ -91,12 +93,20 @@ def analyze(messages: list, relationship: str, model: str | None = None,
             base_url: str | None = None, reply_to: str | None = None, style: str = "",
             thinking: bool = False, jev_provider: str = "openrouter",
             jev_model: str | None = None, *, goal: str = "", is_current=lambda: True,
-            jev_key: str | None = None, llm_key: str | None = None) -> dict:
+            jev_key: str | None = None, llm_key: str | None = None,
+            judge_backend: str = "llm", condition: str = "normal") -> dict:
     """按总时限生成建议。best_index 为 None 表示没有可信排序。"""
+    if condition not in ("normal", "A", "B", "C"):
+        raise ValueError("未知交互条件")
+    if condition == "A":
+        return {"candidates": [], "answers": {}, "status": "manual", "condition": "A"}
+    if judge_backend not in ("llm", "jev"):
+        raise ValueError("未知判断后端")
     started = monotonic()
     budget = _Budget(timeout, is_current)
     state = build_state(messages, relationship, keep=context, reply_to=reply_to, goal=goal)
     answers, usage, stages = {}, {}, {}
+    explanation = {"evidence": [], "limitations": LIMITATION, "warning": ""}
 
     def stage(name, operation, stage_usage=None):
         started_at = monotonic()
@@ -111,9 +121,15 @@ def analyze(messages: list, relationship: str, model: str | None = None,
 
     def judge(name, questions):
         def call():
-            result = budget.request(lambda remaining: ask(
-                state, questions, timeout=remaining, provider=jev_provider, model=jev_model,
-                api_key=jev_key, bounded=True))
+            if judge_backend == "llm":
+                result = budget.request(lambda remaining: ask_llm(
+                    state, questions, timeout=remaining, provider=provider, model=model,
+                    base_url=base_url, api_key=llm_key))
+                explanation["evidence"] = result["evidence"]
+            else:
+                result = budget.request(lambda remaining: ask(
+                    state, questions, timeout=remaining, provider=jev_provider, model=jev_model,
+                    api_key=jev_key, bounded=True))
             if not isinstance(result, dict):
                 raise JevError("判断返回格式不可用")
             _add_usage(stages[name]["usage"], result.get("usage"))
@@ -125,6 +141,7 @@ def analyze(messages: list, relationship: str, model: str | None = None,
         try:
             return stage(name, call)
         except JevError:
+            explanation["warning"] = FALLBACK
             return {}
 
     answers.update(judge("judge", dict(JUDGE_QUESTIONS)))
@@ -138,7 +155,8 @@ def analyze(messages: list, relationship: str, model: str | None = None,
         candidates = stage("draft", lambda: draft_candidates(
             messages, relationship, provider=provider, model=model, base_url=base_url,
             timeout=timeout, keep=context, reply_to=reply_to, style=style, thinking=thinking,
-            guidance=guidance_text(answers), goal=goal, api_key=llm_key, request=budget.request,
+            guidance=guidance_text(answers) or "依据不足；不猜测事实或心理，优先澄清或等待。",
+            goal=goal, api_key=llm_key, request=budget.request,
             usage_sink=lambda reported: _add_usage(draft_usage, reported)), draft_usage)
         if not candidates:
             raise JevError("起草结果没有可用候选回复")
@@ -172,7 +190,10 @@ def analyze(messages: list, relationship: str, model: str | None = None,
 
     budget.check()
     uncertain = (_choice(answers, "best_action") == "clarify"
-                 or _choice(answers, "true_intent") == "uncertain")
+                 or _choice(answers, "true_intent") == "uncertain"
+                 or (judge_backend == "llm" and bool(explanation["warning"])))
+    if judge_backend == "llm" and uncertain:
+        best_index, scores, ranking_status = None, [], "failed"
     status = ("boundary" if boundary else "uncertain" if uncertain else "partial"
               if len(candidates) < 3 or ranking_status != "ranked" or not _choice(answers, "best_action")
               else "complete")
@@ -189,6 +210,9 @@ def analyze(messages: list, relationship: str, model: str | None = None,
         "status": status,
         "generated_at": time(),
         "reply_to": reply_to,
+        "condition": condition,
+        "judge_backend": judge_backend,
+        "explanation": explanation,
     }
 
 
@@ -198,7 +222,7 @@ if __name__ == "__main__":
     with patch("__main__.ask", return_value={"answers": {}, "usage": {}}), \
          patch("__main__.draft_candidates", return_value=[]):
         try:
-            analyze([("her", "hello")], "friends")
+            analyze([("her", "hello")], "friends", judge_backend="jev")
         except JevError as exc:
             assert "没有可用候选" in str(exc)
         else:

@@ -252,7 +252,7 @@ def guidance_text(answers: dict) -> str:
         lines.append("- " + "；".join(tail))
     if not lines:
         return ""
-    return "判断参考（Jev 给的，起草要顺着它写，但口吻仍按我的）：\n" + "\n".join(lines)
+    return "判断参考（模型的暂定建议，不是真实心理结论；优先核对事实与边界）：\n" + "\n".join(lines)
 
 
 def build_state(messages: list, relationship: str, keep: int = 10,

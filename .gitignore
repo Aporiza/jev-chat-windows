@@ -16,3 +16,8 @@ wechat_probe.png
 build/
 dist/
 *.spec.bak
+
+# 研究日志和本地验证产物；synthetic fixture 位于 tests/fixtures
+/research-data/
+/.baseline-tests.txt
+/.validation/

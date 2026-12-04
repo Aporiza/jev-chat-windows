@@ -8,6 +8,7 @@ import time
 import traceback
 from collections import deque
 from dataclasses import dataclass
+from pathlib import Path
 
 from app import settings, update, worker
 from app.capture import find_chat_hwnd, window_identity
@@ -15,6 +16,8 @@ from app.fill import fill
 from app.overlay import Overlay
 from app.version import VERSION
 from core.engine import ObsoleteAnalysis, analyze
+from core.research import ResearchSession
+from core.study import load_task_set
 
 _DEBOUNCE = 0.45
 
@@ -35,6 +38,9 @@ state = {"session": 0, "config": 0, "version": None, "layout": None,
 results = queue.Queue()
 fill_results = queue.Queue()
 update_result = queue.Queue()
+research = ResearchSession(Path(settings._ROOT) / "research-data")
+generation_trials = {}
+study_tasks = None
 
 
 def chat_of(title):
@@ -59,7 +65,7 @@ def is_current(version):
 
 def can_fill(result):
     version = result.get("version") if result else None
-    return bool(is_current(version) and ov.current_chat() == version.title
+    return bool(research.model_allowed and is_current(version) and ov.current_chat() == version.title
                 and chat_of(version.title)["result"] is result
                 and result.get("candidates") and result.get("status") not in ("boundary", "uncertain"))
 
@@ -90,7 +96,7 @@ def request_fill(text):
             filled = False
         else:
             filled = True
-        fill_results.put((result, filled))
+        fill_results.put((result, filled, result["candidates"].index(text)))
 
     threading.Thread(target=run, daemon=True).start()
     return False  # Qt 后续从队列更新状态。
@@ -111,6 +117,11 @@ def spawn_worker():
 
 def clear_capture(reason=""):
     global child
+    # 必须在清空标题前结束研究试次；恢复采集不自动恢复任务或纠正。
+    if research.active:
+        discard_research_candidates()
+        research.end_trial("aborted")
+        ov.set_research_state(research)
     capture_on.clear()
     state.update(version=None, layout=None, chat="", wanted=None, hwnd=None, identity=None)
     ov.set_chat("")
@@ -169,6 +180,7 @@ def analyze_bg(messages, version, config, target):
             reply_to=target, style=config.style, thinking=config.thinking,
             jev_provider=config.jev_provider, jev_model=config.jev_model or None,
             goal=config.goal, jev_key=config.jev_key, llm_key=config.llm_key,
+            judge_backend=config.judge_backend, condition=getattr(config, "condition", "normal"),
             is_current=lambda: is_current(version))
         results.put(("ok", result, version))
     except ObsoleteAnalysis:
@@ -202,19 +214,32 @@ def start_pending():
             or not is_current(version) or wanted[0] != version.title):
         return
     state["wanted"] = None
-    config = settings.analysis_settings(version.title)
-    if not config.jev_key or not config.llm_key:
-        ov.set_status("请先在设置中配置判断和起草模型", "warning")
+    if not research.model_allowed:
+        ov.set_status("A 人工条件：请自行回复，不调用模型。" if research.condition == "A"
+                      else "研究会话：请显式开始试次。")
+        return
+    config = research.trial_settings() if research.active else settings.analysis_settings(version.title)
+    if not config.llm_key or (getattr(config, "judge_backend", "llm") == "jev" and not config.jev_key):
+        ov.set_status("请先配置语言模型；仅 Jev 后端需要额外判断密钥", "warning")
+        gid = research.begin_generation()
+        if gid:
+            research.end_generation(gid, "failed")
         return
     chat = chat_of(version.title)
     target = target_of(version.title) if config.reply_target else None
     state["inflight"] = version
+    if research.active:
+        gid = research.begin_generation()
+        generation_trials[version] = (research.session, research.trial, gid)
+        ov.clear_outcome_reference()
     ov.set_busy(True)
     threading.Thread(target=analyze_bg,
                      args=(tuple(chat["history"]), version, config, target), daemon=True).start()
 
 
 def on_target_change(title, name):
+    if research.active:
+        return  # 研究会话的回复对象由冻结配置和任务决定，不开放额外操纵。
     chat = chat_of(title)
     if name not in chat["senders"] or name == chat["target"]:
         return
@@ -236,8 +261,123 @@ def on_settings_saved():
     ov.invalidate_replies()
 
 
+def research_generation_end(version, status, count=0):
+    token = generation_trials.pop(version, None)
+    if research.active and token and token[:2] == (research.session, research.trial):
+        research.end_generation(token[2], status, count)
+        return token[2]
+    return None
+
+
+def discard_research_candidates():
+    """条件/试次/纠正变化不能保留可复制的旧条件候选。"""
+    for version in list(generation_trials):
+        research_generation_end(version, "obsolete")
+    state["config"] += 1
+    state["wanted"] = None
+    version = state["version"]
+    if version:
+        update_version(version.frame, version.title)
+    for chat in chats.values():
+        chat["result"] = None
+    ov.show_cached(None)
+    ov.set_busy(False)
+
+
+def research_event(event, result=None, **metadata):
+    if not research.active or not research.trial:
+        return
+    if result is not None:
+        if result.get("research_token") != (research.session, research.trial):
+            return
+        gid = result.get("generation_id")
+        idx = metadata.pop("candidate_index", None)
+        if research.candidate_event(event, gid, idx, **metadata) and event == "select":
+            ov.set_outcome_reference(gid, idx, result["candidates"][idx])
+    else:
+        research.emit(event, **metadata)
+
+
+def on_research_action(action, **values):
+    """只在 Qt 主线程操作研究状态；纠正文本不持久化到普通设置。"""
+    global study_tasks
+    try:
+        if action == "import_tasks":
+            if research.active:
+                raise ValueError("会话中不可替换清单")
+            study_tasks = load_task_set(values["path"])
+            ov.set_task_manifest(study_tasks)
+            ov.set_status("任务清单已严格校验；synthetic 标识及基线已载入。")
+            return
+        if action == "export":
+            from core.evaluation import export_csv, load_events
+            if research.path is None:
+                raise ValueError("还没有研究日志")
+            export_csv(load_events(research.path), research.path.with_suffix(".csv"))
+            ov.set_status("已导出本地研究 CSV（research-data）；不包含聊天或候选。", "success")
+            return
+        if action == "manual_edit":
+            research_event("manual_edit")
+            return
+        if action == "start":
+            if values.get("consent") is not True or research.active:
+                raise ValueError("请先明确同意研究记录")
+            config = settings.analysis_settings(state["chat"])
+            discard_research_candidates()
+            research.start(True, config, values.get("order", "ABC"), task_set=study_tasks,
+                           model_ref=values.get("model_ref"), revision_ref=values.get("revision_ref"),
+                           judge_model_ref=values.get("judge_model_ref"),
+                           judge_revision_ref=values.get("judge_revision_ref"))
+        elif action == "stop":
+            discard_research_candidates()
+            research.stop()
+        elif action == "condition":
+            discard_research_candidates()
+            research.set_condition(values["condition"])
+        elif action == "begin":
+            if not research.active or research.trial:
+                raise ValueError("请先开启会话或结束试次")
+            discard_research_candidates()
+            if not state["chat"] or not is_current(state["version"]):
+                raise ValueError("请先确认采集窗口")
+            research.begin_trial(values.get("case_id"))
+        elif action == "correct":
+            if not research.trial or research.condition != "C":
+                raise ValueError("仅 C 条件试次可纠正")
+            discard_research_candidates()
+            research.correct(values.get("goal", ""), values.get("style", ""))
+        elif action == "confirm":
+            discard_research_candidates()
+            research.confirm(values.get("success"), values.get("adopted"), values.get("suggestion_error"),
+                             generation_id=values.get("generation_id"), candidate_index=values.get("candidate_index"),
+                             final_content=values.get("final_content", "unknown"))
+        elif action == "abort":
+            discard_research_candidates()
+            research.end_trial()
+        else:
+            raise ValueError("未知研究操作")
+        ov.set_research_state(research)
+        if action in ("begin", "correct") and research.model_allowed:
+            title = state["chat"]
+            if title and state["version"]:
+                # 显式开始试次允许对已确认基线生成；不绕过窗口版本核验。
+                history = chat_of(title)["history"]
+                if history and history[-1][0] == "her":
+                    chat_of(title)["eligible"] = True
+                    schedule(title)
+        ov.set_status(research.error or ("研究状态已更新；仅当前试次记录元数据。" if research.active
+                                        else "已退出研究，恢复正常使用；不再记录研究数据。"),
+                      "warning" if research.error else "idle")
+    except (ValueError, OSError):
+        ov.set_status("研究操作未完成：请检查同意、试次状态或日志完整性/目录权限。", "warning")
+
+
 def accept_frame(stamp, title, layout, transition, new, visible):
     previous = state["chat"]
+    if research.active and research.trial and previous and title != previous:
+        discard_research_candidates()
+        research.end_trial("aborted")
+        ov.set_research_state(research)
     old_work = state["wanted"] or state["inflight"]
     state.update(version=None, layout=None, wanted=None, chat=title)
     ov.invalidate_replies()
@@ -311,8 +451,9 @@ def tick():
     try:
         drain()
         while not fill_results.empty():
-            filled_result, filled = fill_results.get_nowait()
+            filled_result, filled, candidate_index = fill_results.get_nowait()
             state["filling"] = False
+            research_event("fill", filled_result, status="ok" if filled else "failed", candidate_index=candidate_index)
             if ov.displayed_result() is filled_result and capture_on.is_set():
                 if filled:
                     ov.set_status("已填入，请确认内容后发送。", "success")
@@ -322,6 +463,10 @@ def tick():
             ov.set_update(*update_result.get_nowait())
         while not results.empty():
             kind, result, version = results.get_nowait()
+            gid = research_generation_end(version, "obsolete" if not is_current(version)
+                                    else "failed" if kind == "error" else
+                                    result.get("status", "ok") if result else "obsolete",
+                                    len(result.get("candidates", [])) if result else 0)
             if state["inflight"] == version:
                 state["inflight"] = None
                 ov.set_busy(False)
@@ -329,12 +474,17 @@ def tick():
                 continue
             if kind == "ok":
                 result["version"] = version
+                if research.active:
+                    result["research_token"] = (research.session, research.trial)
+                    result["generation_id"] = gid
                 chat_of(version.title)["result"] = result
                 if ov.current_chat() == version.title:
                     ov.show(result)
             elif kind == "error":
                 ov.set_status("生成失败，请检查网络和服务设置；收到新消息后会重试。", "error")
         start_pending()
+        if research.active and research.error:
+            ov.set_status(research.error, "warning")
     except Exception:
         traceback.print_exc()
     ov.after(50, tick)
@@ -348,11 +498,12 @@ if __name__ == "__main__":
     ov = Overlay(on_fill=request_fill, can_fill=can_fill,
                  on_toggle_capture=on_toggle_capture, on_target_change=on_target_change,
                  on_toggle_debug=set_debug, on_settings_saved=on_settings_saved,
+                 on_research_action=on_research_action, on_research_event=research_event,
                  result_of=lambda title: chats.get(title, {}).get("result"))
     on_toggle_capture(True)
     if settings.debug_view():
         set_debug(True)
-    if not settings.has_jev_key():
+    if not settings.has_key():
         ov.set_status("请先在设置中配置模型", "warning")
         ov.after(0, ov.open_settings)
     if settings.check_update() and update.parse_version(VERSION):
@@ -361,5 +512,8 @@ if __name__ == "__main__":
     try:
         ov.run()
     finally:
+        for version in list(generation_trials):
+            research_generation_end(version, "obsolete")
+        research.stop()
         if child is not None:
             child.terminate()

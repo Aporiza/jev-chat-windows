@@ -6,7 +6,8 @@ Windows 微信聊天回复辅助工具。程序截取当前微信窗口，在本
 
 - 识别 Windows 微信主窗口（`Weixin.exe` / `WeChat.exe`），使用 Windows Graphics Capture 截图、RapidOCR 离线识别中英文消息。
 - 根据气泡颜色区分自己与对方的消息，识别群聊发言人，并按会话在内存中保留本次运行的聊天上下文和建议。
-- 收到对方的新消息时，先调用 Jev 判断对话，再调用语言模型起草最多三条候选，最后由 Jev 排序；展示建议动作、意图、需要和紧张度。
+- 收到对方的新消息时，使用可配置 judge 判断、起草最多三条候选并排序。默认通用 LLM judge 复用起草来源/模型，无需注册 Jev；Jev 保留为可选兼容。
+- 通用 judge 只接受严格 JSON 与可逐字核对的消息引用；展示暂定动作、出处、局限和不确定性，不制造心理置信度。
 - 支持指定群聊回复对象，按对象重新生成建议；填入时可附加纯文本 `@名字`，这不会触发微信的正式 @ 提醒。
 - 在置顶悬浮窗中查看候选、复制或填入、浏览识别到的聊天记录、暂停采集，并打开调试视图检查 OCR 框。
 - 可为单个会话设置关系、说话风格和沟通目标。也可设置全局默认偏好、参考上下文条数（3–30）、模型和启动更新检查。
@@ -16,7 +17,7 @@ Windows 微信聊天回复辅助工具。程序截取当前微信窗口，在本
 - Windows 10 1903 或更新版本，或 Windows 11。
 - Python 3.10–3.12。`rapidocr-onnxruntime` 1.4.x 不支持 Python 3.13 及更新版本。
 - 已打开的微信主窗口。窗口可以被遮挡，但不能保持最小化；程序检测到最小化后会无激活还原并置于底层。
-- 两个 API 密钥：`JEV_API_KEY` 用于 Jev 判断，`LLM_API_KEY` 用于语言模型起草。程序首次启动时可在设置页填写。
+- 通用模式只需所选模型服务的 `LLM_API_KEY`。仅显式选择 Jev 后端时额外需要 `JEV_API_KEY`。模型 ID 由用户设置，不强制某个开发工具模型。
 
 ## 源码运行
 
@@ -29,7 +30,7 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
-首次运行会打开设置页。选择 Jev 来源和起草模型来源，填入两把对应的密钥及模型 ID，再保存设置。Jev 可通过 OpenRouter 或 TypeSafe 直连；起草支持 OpenAI、Anthropic、Gemini 三种接口协议及相应的预设或自定义地址。没有默认模型 ID 的来源，需要手动输入或使用“获取模型”。来源配置见 [`core/providers.py`](core/providers.py)。
+首次运行会打开设置页。保持“通用 LLM（复用起草配置，无需 Jev）”，选择语言模型来源、填写对应密钥与模型 ID 后保存即可。支持 OpenAI、Anthropic、Gemini 三种现有接口协议及自定义地址；没有默认 ID 时手工输入或“获取模型”。若需要旧 Jev 接口，再选择“Jev（可选兼容）”，配置其来源和独立密钥。已有 Jev 用户升级后需要显式选择 Jev；默认不会调用它。开发工具 API 密钥不属于项目配置，不应写入仓库。
 
 在设置页的「回复偏好」选择全局默认或打开设置时正在浏览的会话。新安装的默认关系为「未指定」，已有全局偏好仍会生效。普通设置写入 `config.json`，其中会话偏好以标题摘要为索引，只保存手工填写的偏好。密钥使用 Windows 用户环境变量和注册表 `HKCU\Environment`。更换模型来源时，同一个密钥槽位会被新值覆盖。
 
@@ -40,15 +41,40 @@ python main.py
   -> 像素定位消息区域与会话标题
   -> RapidOCR 识别并按气泡颜色区分发言人
   -> 按相邻帧的有序重叠确认新增消息，短暂等待合并连续到达的消息
-  -> Jev 判断 -> 语言模型起草 -> Jev 排序
+  -> 可配置 judge 判断 -> 语言模型起草 -> 同后端排序
   -> 悬浮窗展示候选 -> 用户点击复制或核验后填入 -> 用户手动发送
 ```
 
 截图和 OCR 在独立子进程中运行，模型调用在线程中运行，界面由 Qt 主线程更新。截图、调试画面及聊天记录只保存在内存中；分析时，最近的聊天文本、关系背景、沟通目标和用于模仿语气的样本会发送到用户选择的模型接口。启动更新检查只请求 GitHub Releases 的版本信息，可在设置中关闭。
 
-收到自己的回复、切换会话或失去标题识别后，旧候选仍可复制，填入按钮会禁用。填入前还会核验最新窗口图像、输入区布局和前台焦点。Jev 无法完成排序时会保留可用候选并提示排序不可用。识别到明确的勿扰边界时，界面会提示暂停联系。
+正常使用中，收到自己的回复、切换会话或失去标题识别后，旧候选仍可复制但不可填入。填入前仍核验最新窗口图像、布局与焦点。通用 judge 错误、非法 JSON 或引用无法核对时，保守起草供人工复制检查，不显示推荐且禁用填入；整个请求耗尽时限则报生成失败。Jev 排序失败保留原兼容降级行为。明确勿扰边界不生成可填入候选。出处核对不是解释正确性的证明，OCR 和模型均可能错。
 
 分析默认总时限为 30 秒。判断、起草、排序与补问共用这段时间，新的有效消息或设置变化会使旧请求停止后续阶段。已发出的 SDK 请求可能仍在后台完成。结果记录各阶段耗时及服务返回的用量，缺失的成本不估算。
+
+## 研究模式（显式 opt-in，默认关闭）
+
+本项目提供研究工具，**尚未执行真实被试实验、尚未收集 120 例语料，不报告任何提升比例**。详细方法、指标分母、收集/冻结与隐私安排见仓库内 `docs/RESEARCH_PROTOCOL.md`。
+
+1. 在首页展开“研究模式”，导入严格脱敏任务清单，填写研究者模型/版本登记编号（MODEL-0001 / REV-0001 形状）；阅读协议并勾选同意，选择预分配顺序后开启会话。正式清单可导入 120 例（30 dev/90 test），附带 4 例清单仅为 synthetic。
+2. 选择 case_id 与条件并显式开始试次：**A 人工**不调用模型；**B 普通 AI**仅候选；**C 可解释可纠正 AI**额外展示证据与局限，仅支持目标/语气纠正，不是 OCR/事实纠错。每个任务的 baseline goal/style/relationship 从统一清单定义冻结。
+3. B/C 冻结同一 provider/model、judge 后端和基础策略；会话期间不能保存设置或获取模型。C 纠正仅当前试次内存有效。切条件/任务、切聊天/丢标题、暂停/丢窗口/采集进程退出均废弃候选并中断试次；同聊天恢复也必须显式重新开始。
+4. 结束时确认任务结果，并针对界面显示的 generation_id/candidate_index 回答该候选有无错误及最终实际内容（原样采用/修改后采用/未采用/未知）。新生成清空旧归属，未选候选或修改后采用的错误采纳记未知；指标明确叫“自报错误采纳率”。**复制、填入、选择不等于发送、采纳或成功**。
+5. 本地事件 schema 2 记录匿名编号、任务 case_id/版本/清单摘要/难度/组/split、实际 block/position、稳定 profile、轮次候选关联、时间与结果；可导出 CSV。默认不存聊天/标题/截图/密钥/端点/实际模型自由文本/模型原始回复/完整候选/纠正原文。模型服务仍接收生成所需文本，需告知。
+
+日志失败只提示、不阻断操作。数据不加密、不上传，退出不自动删除，重启不恢复研究。profile 是受控参数和 MODEL/REV 登记编号规范 JSON 的稳定 SHA-256，session_start 包含白名单登记；不包含 key/base_url/模型自由文本或其摘要。研究者必须维护实际模型版本与编号一对一对照并核对配置；指纹不证明服务端身份，程序无法检测换模型却沿用旧编号。量表、盲评和最终文本另行授权收集。
+
+## 离线 synthetic 评估
+
+从仓库根目录执行；不联网、不需要模型 SDK 或密钥：
+
+```shell
+python -m tools.evaluate --input tests/fixtures/synthetic-events.jsonl --tasks tests/fixtures/synthetic-tasks.json
+python -m tools.evaluate --input tests/fixtures/synthetic-events.jsonl --tasks tests/fixtures/synthetic-tasks.json --csv research-data/synthetic.csv --output research-data/synthetic-metrics.json
+```
+
+第二条命令前请自行创建 `research-data` 目录。也可用 `python -m tools.synthetic_demo --output research-data/demo.jsonl` 创建同一确定性演示（拒绝覆盖已有文件）。固定样本每行均 `synthetic: true`，只有 4 个虚构试次，用于验证成功/失败/中断/缺失分母，不代表模型性能或真实参与者。
+
+CLI 校验 schema、任务/轮次归属、profile 摘要、顺序、匿名字段和 synthetic 隔离，输出指标分子/分母及 QC：实际顺序、order_deviation、未闭合会话/试次/生成。sequence 缺口明确报错退出 2，不当完整数据；未给 `--tasks` 明示清单未核验。schema 1 不猜测升级。空分母为 `null`；正式 120 例仍只是收集计划，未用 synthetic 充数。清单字段格式见研究协议。
 
 ## 测试
 
@@ -56,6 +82,7 @@ python main.py
 
 ```shell
 python -m unittest discover -s tests -v
+python -m compileall -q core app main.py tools tests
 ```
 
 CI 在这三个 Python 版本运行离线测试，Windows 发布构建也在打包前运行该套件。[Windows 手工验收步骤](docs/KICKOFF.md#windows-手工验收)覆盖实际采集、焦点、界面和打包。
@@ -72,6 +99,9 @@ CI 在这三个 Python 版本运行离线测试，Windows 发布构建也在打�
 | `app/fill.py` | 使用剪贴板把候选填入输入框，不发送 |
 | `app/settings.py` | 保存配置及读取密钥 |
 | `core/engine.py` | 判断、起草和排序流程 |
+| `core/judge.py` | 通用 LLM judge、严格 JSON 和逐字出处校验 |
+| `core/research.py`、`core/evaluation.py` | 研究状态机、白名单日志、校验、CSV 和缺失感知指标 |
+| `tools/evaluate.py`、`tools/synthetic_demo.py` | 无网络评估 CLI 与明确 synthetic 的演示 |
 | `core/providers.py`、`core/llm.py`、`core/jev_client.py` | 模型来源与接口调用 |
 | `core/questions.py`、`core/draft.py` | 判断问题、起草提示词与候选过滤 |
 | `tools/`、`probe/` | 界面预览、端到端示例及开发探针，不属于日常运行流程 |
@@ -95,4 +125,5 @@ pyinstaller --noconfirm --clean jev.spec
 - 候选经过解析与过滤后可能少于三条。模型判断和回复都需要人工确认。
 - 聊天上下文与建议只保存在进程内存中，退出后不恢复。关闭悬浮窗即退出程序，目前没有系统托盘。
 - Windows 10 的窗口采集提示黄框由系统显示；暂停采集后会消失。
+- 本轮开发在 macOS，未安装 Qt/模型 SDK、未进行 Windows 实机验收；离线 mock 与编译不能证明 WGC、真实填入、Qt UI 或打包通过。真实模型服务与真实被试验证仍待执行。
 

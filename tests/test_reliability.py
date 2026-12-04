@@ -61,7 +61,7 @@ class AnalysisTests(unittest.TestCase):
     @patch.object(engine, "draft_candidates", return_value=["甲", "乙", "丙"])
     @patch.object(engine, "ask", side_effect=[{"answers": {}}, JevError("timeout")])
     def test_ranking_failure_has_no_recommendation(self, ask, draft):
-        result = engine.analyze([("her", "你好")], "friends")
+        result = engine.analyze([("her", "你好")], "friends", judge_backend="jev")
         self.assertEqual(result["candidates"], ["甲", "乙", "丙"])
         self.assertIsNone(result["best_index"])
         self.assertIsNone(result["best_reply"])
@@ -80,7 +80,7 @@ class AnalysisTests(unittest.TestCase):
     def test_explicit_no_contact_judgment_skips_drafting(self):
         response = {"answers": {"best_action": {"choice": "respect_boundary"}}, "usage": {}}
         with patch.object(engine, "ask", return_value=response), patch.object(engine, "draft_candidates") as draft:
-            result = engine.analyze([("her", "请不要再联系我")], "friends")
+            result = engine.analyze([("her", "请不要再联系我")], "friends", judge_backend="jev")
         self.assertEqual(result["status"], "boundary")
         self.assertEqual(result["candidates"], [])
         draft.assert_not_called()
@@ -96,7 +96,8 @@ class AnalysisTests(unittest.TestCase):
         try:
             with patch.object(engine, "ask", side_effect=ask), patch.object(engine, "draft_candidates") as draft:
                 with self.assertRaises(engine.ObsoleteAnalysis):
-                    engine.analyze([("her", "你好")], "unspecified", is_current=lambda: not obsolete.is_set())
+                    engine.analyze([("her", "你好")], "unspecified", judge_backend="jev",
+                                   is_current=lambda: not obsolete.is_set())
                 draft.assert_not_called()
         finally:
             release.set()
@@ -108,7 +109,7 @@ class AnalysisTests(unittest.TestCase):
                     patch.object(engine, "draft_candidates") as draft:
                 started = time.monotonic()
                 with self.assertRaisesRegex(JevError, "时限"):
-                    engine.analyze([("her", "你好")], "unspecified", timeout=0.02)
+                    engine.analyze([("her", "你好")], "unspecified", timeout=0.02, judge_backend="jev")
                 self.assertLess(time.monotonic() - started, 0.7)
                 draft.assert_not_called()
         finally:
@@ -130,7 +131,8 @@ class AnalysisTests(unittest.TestCase):
             return '["周五可以", "周六见", "下周三怎么样"]'
 
         with patch.object(engine, "ask", side_effect=ask), patch.object(draft, "chat", side_effect=chat):
-            result = engine.analyze([("her", "哪天有空")], "friends", goal="确认时间", llm_key="demo")
+            result = engine.analyze([("her", "哪天有空")], "friends", goal="确认时间", llm_key="demo",
+                                    judge_backend="jev")
         self.assertEqual(result["best_index"], 1)
         self.assertEqual(result["scores"], [None, 0.8, None])
         self.assertEqual(result["usage"], {"input_tokens": 50})
