@@ -4,6 +4,17 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CaptureVisibilityTest {
+    @Test public void repeatedVisibleFromSurfaceReattachIsNotContextTransition() {
+        CaptureVisibility v = new CaptureVisibility();
+        assertFalse(v.sharedVisibility(true, 0));
+        assertFalse(v.sharedVisibility(true, 250));
+        assertTrue(v.canSample(251));
+        assertTrue(v.sharedVisibility(false, 500));
+        assertFalse(v.sharedVisibility(false, 600));
+        assertTrue(v.sharedVisibility(true, 700));
+        assertFalse(v.sharedVisibility(true, 750));
+        assertTrue(v.canSample(751));
+    }
     @Test public void visibilityFalseBeforeActivityStartPreservesContext() {
         CaptureVisibility v = new CaptureVisibility();
         v.sharedVisibility(false, 0);

@@ -14,10 +14,12 @@ public final class CaptureVisibility {
         // onStop may arrive before the projection's visible=true callback.
         if (!sharedVisible) lossAfter = now + TRANSITION_MS;
     }
-    public void sharedVisibility(boolean visible, long now) {
+    public boolean sharedVisibility(boolean visible, long now) {
+        if (sharedVisible == visible) return false;
         sharedVisible = visible;
         if (visible) lossAfter = -1;
         else if (lossAfter < 0) lossAfter = now + TRANSITION_MS;
+        return true;
     }
     public boolean controlsActive(long now) { return controlsVisible || now < openingUntil; }
     public boolean canSample(long now) { return sharedVisible && !controlsActive(now); }

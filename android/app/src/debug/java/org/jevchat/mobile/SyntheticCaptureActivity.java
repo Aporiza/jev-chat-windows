@@ -12,11 +12,15 @@ import android.widget.LinearLayout;
 
 /** Debug only. Synthetic pixels, never an online model demo. Not exported. */
 public final class SyntheticCaptureActivity extends Activity {
+    public boolean permissionResultReceived;
+    public int permissionResult = Integer.MIN_VALUE;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         LinearLayout root = Ui.column(this);
-        Ui.button(root, "Synthetic · 系统录屏授权", v -> startActivityForResult(
-                getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(), 81));
+        Ui.button(root, "Synthetic · 系统录屏授权", v -> {
+            permissionResultReceived = false; permissionResult = Integer.MIN_VALUE;
+            startActivityForResult(getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(), 81);
+        });
         root.addView(new View(this) {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas canvas) {
@@ -31,6 +35,7 @@ public final class SyntheticCaptureActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == 81) { permissionResultReceived = true; permissionResult = result; }
         if (request == 81 && result == RESULT_OK && data != null)
             startForegroundService(new Intent(this, CaptureService.class).putExtra("result", result).putExtra("permission", data));
     }

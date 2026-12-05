@@ -29,16 +29,45 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.junit.Rule;
+import org.junit.rules.TestName;
 import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
 
 /** No real API keys, paid requests, personal chats or online model demo. */
 @RunWith(AndroidJUnit4.class)
 public class SmokeTest {
+    @Rule public final TestName testName = new TestName();
+    private int diagnosticSequence;
     private final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
     private final Context context = instrumentation.getTargetContext();
     private Session session() { return ((JevApp) context.getApplicationContext()).session; }
     private void main(Runnable action) { instrumentation.runOnMainSync(action); }
+    /** Test APK only: synthetic runs may persist hierarchy; production does not call this. */
+    private String diagnostics(String stage) {
+        java.util.concurrent.atomic.AtomicReference<String> snapshot = new java.util.concurrent.atomic.AtomicReference<>();
+        main(() -> {
+            Session s = session();
+            snapshot.set("synthetic=true stage=" + stage + " capturing=" + s.capturing
+                    + " paused=" + s.paused + " uiVisible=" + s.uiVisible + " revalidating=" + s.revalidating
+                    + " textPresent=" + !s.text.isEmpty() + " trial=" + s.research.trial
+                    + "\n" + (s.capture == null ? "service=absent" : s.capture.diagnostics()));
+        });
+        String state = snapshot.get();
+        android.util.Log.i("JevSyntheticTest", state);
+        try {
+            java.io.File dir = new java.io.File(context.getExternalFilesDir(null), "synthetic-diagnostics");
+            if (!dir.isDirectory() && !dir.mkdirs()) throw new java.io.IOException();
+            String name = testName.getMethodName() + "-" + (++diagnosticSequence) + "-" + stage;
+            try (java.io.OutputStream out = new java.io.FileOutputStream(new java.io.File(dir, name + ".txt"))) {
+                out.write(state.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            UiDevice.getInstance(instrumentation).dumpWindowHierarchy(new java.io.File(dir, name + ".xml"));
+        } catch (Exception e) {
+            android.util.Log.w("JevSyntheticTest", "Synthetic diagnostics file write failed");
+        }
+        return state;
+    }
     private void shell(String command) throws Exception {
         ParcelFileDescriptor fd = instrumentation.getUiAutomation().executeShellCommand(command);
         try (java.io.InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(fd)) {
@@ -56,6 +85,7 @@ public class SmokeTest {
         UiDevice.getInstance(instrumentation).setOrientationNatural();
     }
     @After public void cleanup() throws Exception {
+        diagnostics("before-cleanup");
         main(() -> session().stop());
         new SettingsStore(context).save(SettingsStore.DEFAULT_ENDPOINT, "gpt-6-astra", "", true);
         UiDevice.getInstance(instrumentation).unfreezeRotation();
@@ -146,7 +176,7 @@ public class SmokeTest {
             if (result.get()) return;
             SystemClock.sleep(250);
         }
-        fail("Timed out waiting for synthetic capture state; inspect retained logcat");
+        fail("Timed out waiting for synthetic capture state\n" + diagnostics("state-timeout"));
     }
     private void duringFreshFrameWait(Runnable action) {
         long until = SystemClock.elapsedRealtime() + 10000;
@@ -160,7 +190,7 @@ public class SmokeTest {
             if (ran.get()) return;
             SystemClock.sleep(10);
         }
-        fail("Never entered fresh-frame wait; cannot claim cancellation regression covered");
+        fail("Never entered fresh-frame wait\n" + diagnostics("frame-wait-timeout"));
     }
     @Test public void controlsPreserveCorrectionAndTrialUntilReturnedScreenActuallyChanges() {
         main(() -> {
@@ -189,8 +219,16 @@ public class SmokeTest {
         try (ActivityScenario<Activity> scenario = ActivityScenario.launch(intent)) {
             UiObject2 begin = device.wait(Until.findObject(By.text("Synthetic · 系统录屏授权")), 5000);
             assertNotNull(begin); begin.click();
-            UiObject2 cancel = device.wait(Until.findObject(By.res("android", "button2")), 5000);
-            assertNotNull(cancel); cancel.click(); device.waitForIdle();
+            // Actual CI shows MediaProjectionPermissionActivity and button1, not button2.
+            UiObject2 permission = device.wait(Until.findObject(By.pkg("com.android.systemui").res("android", "button1")), 5000);
+            diagnostics("system-permission-before-back");
+            assertNotNull("Must be the real SystemUI permission dialog before pressing Back", permission);
+            assertEquals("com.android.systemui", device.getCurrentPackageName());
+            java.util.concurrent.atomic.AtomicReference<SyntheticCaptureActivity> target = new java.util.concurrent.atomic.AtomicReference<>();
+            scenario.onActivity(activity -> target.set((SyntheticCaptureActivity) activity));
+            assertTrue(device.pressBack());
+            waitFor(() -> target.get().permissionResultReceived, 5000);
+            main(() -> assertEquals(Activity.RESULT_CANCELED, target.get().permissionResult));
             main(() -> { assertFalse(session().capturing); assertNull(session().capture); });
         }
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
@@ -217,7 +255,14 @@ public class SmokeTest {
             assertNotNull("System MediaProjection consent must be present", approve); approve.click();
             waitFor(() -> session().capturing, 10000);
             waitFor(() -> session().text.contains("你好") && session().text.contains("明天"), 30000);
+            diagnostics("first-stable-ocr");
             main(() -> assertFalse(session().text.contains("生成 / 手动重试")));
+            // A repeated visible=true during the detached wait must not cancel the frame.
+            duringFreshFrameWait(() -> {
+                CaptureService capture = session().capture;
+                capture.sharedVisibilityChanged(true);
+                assertTrue("Repeated visibility must preserve the fresh-frame wait", capture.waitingForFreshFrame());
+            });
             main(() -> {
                 session().research.start(true, session().now());
                 session().research.begin("SYN-0001", session().now());

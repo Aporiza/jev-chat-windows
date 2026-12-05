@@ -47,11 +47,16 @@ public final class CaptureService extends Service {
     private final CaptureVisibility visibility = new CaptureVisibility();
     private int width, height, epoch;
     private long lastTimestamp, barrierTimestamp, sampleStarted, sampleSequence;
+    // Counts only, kept in memory; production never logs frames, text or pixel values.
+    private long samples, frameCallbacks, frames, staleFrames, unarmedFrames, pixelErrors,
+            frameTimeouts, cancellations, visibilityEvents, visibilityDuplicates,
+            ocrStarts, ocrSuccesses, ocrFailures, ocrObsolete, ocrEmpty, ocrSubmitted;
     private Bitmap inFlight;
     private final Runnable tick = this::sample;
     private final Runnable visibilityCheck = this::checkContextLoss;
     private final Runnable frameTimeout = () -> {
         if (waiting) {
+            frameTimeouts++;
             cancelFrame();
             s.unsafeFrame("没有新鲜录屏帧；不会复用截图。检查共享应用是否可见或恢复屏幕"); schedule();
         }
@@ -165,6 +170,7 @@ public final class CaptureService extends Service {
         }
         if (s.paused || s.uiVisible || !visibility.canSample(s.now()) || ocrBusy || waiting) { schedule(); return; }
         waiting = true; armed = false; overlay.hidden(true);
+        samples++;
         final long thisSample = ++sampleSequence;
         try { display.setSurface(null); }
         catch (RuntimeException e) { stopCapture("录屏表面失效，请重新授权"); return; }
@@ -183,18 +189,26 @@ public final class CaptureService extends Service {
         s.main.postDelayed(frameTimeout, 1500);
     }
     private void image(ImageReader source) {
+        frameCallbacks++;
         if (closed || source != reader) return;
         Bitmap bitmap = null;
         try (Image frame = source.acquireLatestImage()) {
             if (frame == null) return;
+            frames++;
             long timestamp = frame.getTimestamp();
-            if (!waiting || !armed || timestamp <= barrierTimestamp || timestamp <= lastTimestamp) {
+            if (!waiting || !armed) {
+                unarmedFrames++;
+                lastTimestamp = Math.max(timestamp, lastTimestamp); return;
+            }
+            if (timestamp <= barrierTimestamp || timestamp <= lastTimestamp) {
+                staleFrames++;
                 lastTimestamp = Math.max(timestamp, lastTimestamp); return;
             }
             lastTimestamp = timestamp;
             if (s.paused || s.uiVisible || !visibility.canSample(s.now())) { cancelFrame(); return; }
             bitmap = crop(frame);
         } catch (RuntimeException e) {
+            pixelErrors++;
             cancelFrame(); s.unsafeFrame("录屏像素转换失败，下一帧重试"); schedule(); return;
         }
         if (bitmap == null) return;
@@ -204,15 +218,21 @@ public final class CaptureService extends Service {
         final Bitmap owned = bitmap; final int capturedEpoch = epoch;
         s.main.postDelayed(ocrTimeout, 15000);
         try {
+            ocrStarts++;
             recognizer.process(InputImage.fromBitmap(bitmap, 0)).addOnCompleteListener(task -> {
+                if (task.isSuccessful()) ocrSuccesses++; else ocrFailures++;
                 s.main.removeCallbacks(ocrTimeout); ocrBusy = false;
                 if (inFlight == owned) inFlight = null;
                 if (!owned.isRecycled()) owned.recycle();
                 if (closed) return;
                 if (capturedEpoch == epoch && !s.paused && !s.uiVisible && visibility.canSample(s.now())) {
-                    if (task.isSuccessful()) s.ocr(task.getResult().getText());
+                    if (task.isSuccessful()) {
+                        ocrSubmitted++;
+                        if (task.getResult().getText().trim().isEmpty()) ocrEmpty++;
+                        s.ocr(task.getResult().getText());
+                    }
                     else s.unsafeFrame("本地中文 OCR 失败，下一帧重试；未发送图像");
-                }
+                } else ocrObsolete++;
                 schedule();
             });
         } catch (RuntimeException e) {
@@ -233,6 +253,7 @@ public final class CaptureService extends Service {
         if (overlay != null) overlay.hidden(s.uiVisible || visibility.controlsActive(s.now()));
     }
     private void cancelFrame() {
+        if (waiting) cancellations++;
         sampleSequence++; waiting = false; armed = false; s.main.removeCallbacks(frameTimeout);
         if (!closed && display != null && reader != null) {
             try { display.setSurface(reader.getSurface()); }
@@ -266,7 +287,11 @@ public final class CaptureService extends Service {
     // Same entry used by the system callback and deterministic callback-order device tests.
     void sharedVisibilityChanged(boolean isVisible) {
         if (closed) return;
-        visibility.sharedVisibility(isVisible, s.now()); epoch++; cancelFrame();
+        visibilityEvents++;
+        // Reattaching the same display restarts system content recording. A repeated
+        // visible=true is NOT a context transition and must not disarm its fresh frame.
+        if (!visibility.sharedVisibility(isVisible, s.now())) { visibilityDuplicates++; return; }
+        epoch++; cancelFrame();
         s.main.removeCallbacks(visibilityCheck);
         if (!isVisible) {
             s.suspendForControls("共享画面暂不可见，暂停采样并废弃请求；正在判断是否进入本应用控制界面");
@@ -285,6 +310,17 @@ public final class CaptureService extends Service {
     }
     // Read-only observation for instrumentation; not a permission or capture bypass.
     boolean waitingForFreshFrame() { return waiting; }
+    String diagnostics() {
+        return "samples=" + samples + " callbacks=" + frameCallbacks + " frames=" + frames
+                + " unarmed=" + unarmedFrames + " stale=" + staleFrames + " pixelErrors=" + pixelErrors
+                + " frameTimeouts=" + frameTimeouts + " cancels=" + cancellations
+                + " visibilityEvents=" + visibilityEvents + " visibilityDuplicates=" + visibilityDuplicates
+                + " ocrStarts=" + ocrStarts + " ocrSuccesses=" + ocrSuccesses + " ocrFailures=" + ocrFailures
+                + " ocrObsolete=" + ocrObsolete + " ocrEmpty=" + ocrEmpty + " ocrSubmitted=" + ocrSubmitted
+                + " waiting=" + waiting + " armed=" + armed + " ocrBusy=" + ocrBusy + " closed=" + closed
+                + " canSample=" + visibility.canSample(s.now()) + " size=" + width + "x" + height
+                + " lastTimestamp=" + lastTimestamp + " barrierTimestamp=" + barrierTimestamp;
+    }
     public void pause(boolean paused) {
         epoch++; cancelFrame(); s.paused = paused; s.unsafeFrame(paused ? "已暂停：不采样、不生成；可一键恢复" : "已恢复，等待两帧新文字");
         s.clearPreview(); schedule();
