@@ -2,7 +2,7 @@
 
 ## 原生 Android 独立工程（新增）
 
-Android 工程位于 `/Users/liu/Documents/ChatGPT/人机交互 2/jev-chat-push/android`，安装、权限、CI 构建与限制见 `/Users/liu/Documents/ChatGPT/人机交互 2/jev-chat-push/android/README.md`。Java + Android Views，悬浮窗 + MediaProjection 自动采样 + bundled 中文 OCR；不是网页或小程序。保留以下 Windows 实现。Android 源码/测试/CI 已编写，尚待真实 Actions 构建 APK 与设备验收，不将静态检查称为构建成功。
+Android 工程和安装步骤见 [android/README.md](android/README.md)。独立原生 APK，支持悬浮窗、用户授权后的自动截图、本地中文 OCR 和候选复制。Android 8.0 及以上可安装。`bf86b45` 已通过实际 APK 构建、43 项单元测试、lint 和 9 项 Android 14 模拟器测试；[构建与下载记录](https://github.com/Aporiza/jev-chat-windows/actions/runs/47499589136)。具体手机及微信单应用共享仍需真机验证，范围见 [验收记录](docs/ANDROID_VALIDATION_2026-12-05.md)。以下 Windows 实现保留。
 
 Windows 微信聊天回复辅助工具。程序截取当前微信窗口，在本地识别聊天文字，调用配置的模型生成回复建议，并将选中的文字填入微信输入框。发送操作始终由用户完成。
 

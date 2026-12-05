@@ -1,19 +1,10 @@
 # Jev 原生 Android（mobile-v1）
 
-**交付状态（2026-12-05）：HEAD `1bc087e` 云端 build 成功、42 项 JUnit 通过、lint 无 errors，APK 已由主代理下载；Android 34 设备测试 9 项中 7 项通过、2 项失败，尚未完成可用性验收。本轮修复待下一次 CI，不能把已有 APK 等同全流程通过。** 本机没有 Java/Gradle/Android SDK，未本机构建。保留 Windows 产品实现。不是微信小程序、网页或 WebView；Java + Android Views。
-
-### 第二轮设备失败修复（待第三轮 CI）
-
-- 授权取消：实际 SystemUI 启动了 MediaProjectionPermissionActivity，但没有测试假定的 `android:id/button2`。改为确认 SystemUI 的许可界面及确认按钮存在，保存 hierarchy，再按 Back；必须实际收到 `RESULT_CANCELED` 且录屏服务未启动。没有绕过许可。
-- 采样：日志显示每两秒 OFF/ON 与 content recording 重启；录屏阶段没有 OCR process，独立 bundled Canvas OCR 成功。代码中重复 visible=true 也会 cancelFrame/disarm，这是 reattach 后丢弃待采样帧的错误路径；现改为仅真正可见性变化才取消，并增加重复通知回归。旧日志没有帧/回调计数，修复效果仍以新 CI 为准，不声称已实证排除所有像素或 timestamp 问题。
-- 增加仅内存、无正文的 samples/frames/unarmed/stale/pixelErrors/timeouts/visibility/OCR 计数；生产不打印。只有 instrumentation synthetic 测试读取状态并保存 hierarchy，超时在 Activity 清理前保存。CI 拉取到已有 device report artifact 下的 `synthetic-diagnostics`，不写截图、原文或密钥日志。
-- 本轮新增 1 项 JUnit（合计 43），设备仍为 9 项，保持 30 秒及“你好/明天”核心 OCR 断言，不 skip。下方“待执行”列表描述首轮计划，`1bc087e` 的实际执行状态以本节为准。
+**交付状态（2026-12-05）：`bf86b45` 已通过云端 APK 构建、43 项 JUnit、lint（无错误）及全部 9 项 Android 14 设备测试（无跳过）。** [成功构建及 APK 下载](https://github.com/Aporiza/jev-chat-windows/actions/runs/47499589136)；[校验值和验收范围](../docs/ANDROID_VALIDATION_2026-12-05.md)。这是可安装的 debug 开发验收包。不是微信小程序、网页或 WebView；Java + Android Views，Windows 产品实现保留。
 
 ## 构建与 APK
 
-工程绝对路径：`/Users/liu/Documents/ChatGPT/人机交互 2/jev-chat-push/android`。
-
-主代理负责审查、提交/推送 `codex/android-mobile`、跟进云构建并下载 APK；本产品代码代理不提交或 push，也不要求终端用户手工执行。分支推送后，工作流 `/Users/liu/Documents/ChatGPT/人机交互 2/jev-chat-push/.github/workflows/android.yml` 自动运行；也支持 `workflow_dispatch`（新工作流首次出现在非默认分支时，优先使用分支 push 触发）。
+工程位于仓库的 `android/` 目录。推送 `codex/android-mobile` 后，[Android 工作流](../.github/workflows/android.yml) 自动运行，也支持 `workflow_dispatch`。安装者直接下载 APK，无需在手机或本机编译。
 
 固定环境：Ubuntu、JDK 17、Gradle 8.9、AGP 8.7.3、compile/target SDK 35、min SDK 26。CI 使用 `gradle/actions/setup-gradle` 安装指定版本，**没有 Gradle wrapper，不能运行 `./gradlew`**。CI 工作区根目录运行：
 
@@ -72,10 +63,10 @@ Debug APK 是开发验收包，不是正式商店签名版本。不同 CI runner
 
 ## 测试与尚待验收
 
-- **已实际运行**：Windows 原有离线 unittest 78 项通过；XML 可解析；shell `bash -n`；`git diff --check`。
-- **已编写、待 CI 执行**：42 项纯 Java JUnit 覆盖 JSON/证据/边界/stride/稳定去重/超时/取消/单在途/A 禁网络/研究白名单，以及可见性先后两种生命周期顺序、返回过渡期、真正上下文丢失、两新帧重验证。9 项设备测试覆盖无 key/拒绝悬浮权限、拒绝系统录屏权限、设置保存与加密、复制按钮、A 禁网络、bundled Canvas synthetic 中文识别、实际 MediaProjection 系统 UI 许可、静态画面采样、等待帧时进入 MainActivity/可见性取消/请求旋转、返回后恢复 OCR、暂停/恢复、停止。
+- **已实际运行**：Windows 原有离线 unittest 78 项通过，云端 Python 3.10/3.11/3.12 回归通过；Android 编译、lint、43 项 JUnit 和 9 项设备测试全部通过。证据对应 `bf86b45`，详见上方验收记录。
+- JUnit 覆盖 JSON/证据/边界/stride/稳定去重/超时/取消/单在途/A 禁网络/研究白名单，以及可见性先后两种生命周期顺序、重复可见性通知、返回过渡期、真正上下文丢失、两新帧重验证。设备测试覆盖无 key/拒绝悬浮权限、拒绝系统录屏权限、设置保存与加密、复制按钮、A 禁网络、bundled Canvas synthetic 中文识别、实际 MediaProjection 系统 UI 许可、静态画面采样、等待帧时进入 MainActivity/可见性取消/请求旋转、返回后恢复 OCR、暂停/恢复、停止。
 - 可见性顺序回归用实际服务入口注入 false/true，配合真实系统授权的**全屏 synthetic** 录屏及真实 Activity 切换；另有 Session 状态测试验证人工纠正/目标/试次保留与真实内容变化时中断。这不是自动化微信单 App 选择器实测，后者仍待 Android 14+ 真机验证。
 - synthetic 屏幕 Activity 仅 debug 存在且不 exported，无在线模型演示；测试密钥只有固定无效假值，测试绝不请求付费模型。仿真系统 UI 选择器变化会使 smoke 明确失败，不能 skip 或伪称通过，需根据保留日志修复。
 - **待真机**：Android 26/33/34/35、微信单 App 分享、全屏反馈隔离、旋转/分屏、锁屏/系统撤销/后台杀进程、不同厂商权限、电量策略、字体和无 GMS 手机。本地静态检查不能证明这些通过。
 
-云构建失败请提供失败任务名、完整 Gradle error 段和上述报告 artifact；不需要真实 API key。首次成功产出 APK 后仍要检查 emulator job 与手机安装结果。
+后续构建失败可检查任务日志和报告 artifact；不需要真实 API key。测试 APK 仅对 synthetic 数据输出状态与 UI hierarchy 到 instrumentation stream/logcat；产品不输出聊天内容。具体手机的安装与微信运行情况仍需真机验证。
