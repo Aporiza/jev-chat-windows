@@ -21,3 +21,9 @@ dist/
 /research-data/
 /.baseline-tests.txt
 /.validation/
+
+# Android local tools, secrets and build state
+/android/.gradle/
+/android/local.properties
+*.jks
+*.keystore

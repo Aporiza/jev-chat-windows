@@ -1,5 +1,9 @@
 # JevChat-Windows
 
+## 原生 Android 独立工程（新增）
+
+Android 工程位于 `/Users/liu/Documents/ChatGPT/人机交互 2/jev-chat-push/android`，安装、权限、CI 构建与限制见 `/Users/liu/Documents/ChatGPT/人机交互 2/jev-chat-push/android/README.md`。Java + Android Views，悬浮窗 + MediaProjection 自动采样 + bundled 中文 OCR；不是网页或小程序。保留以下 Windows 实现。Android 源码/测试/CI 已编写，尚待真实 Actions 构建 APK 与设备验收，不将静态检查称为构建成功。
+
 Windows 微信聊天回复辅助工具。程序截取当前微信窗口，在本地识别聊天文字，调用配置的模型生成回复建议，并将选中的文字填入微信输入框。发送操作始终由用户完成。
 
 ## 功能

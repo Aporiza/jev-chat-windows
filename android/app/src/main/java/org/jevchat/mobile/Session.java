@@ -1,0 +1,163 @@
+package org.jevchat.mobile;
+
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import java.util.ArrayList;
+import java.util.List;
+
+/** All mutable state is owned by the main looper. No chat persistence. */
+public final class Session {
+    public interface Listener { void changed(); }
+    private final Context context;
+    public final Handler main = new Handler(Looper.getMainLooper());
+    public final SettingsStore settings;
+    public final Research research = new Research();
+    public final StableText stable = new StableText();
+    public final GenerationGate gate = new GenerationGate();
+    private final ModelClient client = new ModelClient();
+    private final List<Listener> listeners = new ArrayList<>();
+    public String text = "", status = "尚未录屏：可以先授权，或使用手工文本备用入口";
+    public String goal = "准确、尊重边界地回应", tone = "礼貌简短";
+    public boolean capturing, paused, automatic, previewWanted, uiVisible, revalidating;
+    public int left = 0, top = 12, right = 100, bottom = 82;
+    public Reply reply;
+    public long generation;
+    public Bitmap preview;
+    public CaptureService capture;
+    private String autoAttempt = "";
+    private Runnable timeout;
+    public Session(Context context) { this.context = context; settings = new SettingsStore(context); }
+    public long now() { return SystemClock.elapsedRealtime(); }
+    public void add(Listener l) { listeners.add(l); }
+    public void remove(Listener l) { listeners.remove(l); }
+    public void notifyChanged() { for (Listener l : new ArrayList<>(listeners)) l.changed(); }
+    public void status(String value) { status = value; notifyChanged(); }
+    public void invalidate() {
+        if (gate.busy()) research.generated(generation, 0, Research.Event.generate_obsolete, now());
+        gate.cancel(); client.cancel(); reply = null; research.clearCandidates();
+        if (timeout != null) main.removeCallbacks(timeout);
+    }
+    public void interruptTrial() {
+        boolean hadTrial = research.trial;
+        research.end(Research.Outcome.aborted, now());
+        if (hadTrial) resetPreferences();
+    }
+    public void resetPreferences() { goal = "准确、尊重边界地回应"; tone = "礼貌简短"; }
+    public void unsafeFrame(String reason) {
+        revalidating = false;
+        invalidate(); stable.reset(); text = ""; autoAttempt = ""; interruptTrial(); status(reason);
+    }
+    public void suspendForControls(String reason) {
+        invalidate(); stable.revalidate(); revalidating = true;
+        // Keep text, corrections, goals, trial and auto dedup. No disk snapshot is made.
+        status(reason);
+    }
+    public void ocr(String value) {
+        if (!capturing || paused) return;
+        if (value.length() > 12000) { unsafeFrame("文字过长，请缩小识别区域"); return; }
+        String accepted = stable.offer(value);
+        if (stable.changed) {
+            revalidating = false;
+            invalidate(); interruptTrial(); text = ""; autoAttempt = "";
+            status = "画面文字变化，旧候选已废弃；等待两帧稳定（如有试次已中断）";
+        }
+        if (accepted != null && revalidating) {
+            revalidating = false;
+            status = "返回后两帧已核验：屏幕文字未变，保留人工纠正与当前试次";
+        }
+        if (accepted != null && text.isEmpty()) { text = accepted; status = "本地 OCR 已稳定；说话人不确定，请核对后生成"; }
+        else if (value.trim().isEmpty()) status = "未识别到文字：可能空白、受保护画面或区域不合适";
+        notifyChanged();
+        if (accepted != null && automatic && !text.isEmpty() && !autoAttempt.equals(text)) generate(true);
+    }
+    public void edit(String value) {
+        invalidate(); text = value.trim(); autoAttempt = text;
+        research.event(Research.Event.manual_edit, now());
+        status("文本已人工纠正；本次请显式点击生成，下一次画面变化会使其失效");
+    }
+    public void preferences(String nextGoal, String nextTone) {
+        if (!research.condition.equals("C") || (research.active && !research.trial)) {
+            status("研究中仅 C 当前试次可改目标/语气"); return;
+        }
+        invalidate(); goal = nextGoal; tone = nextTone;
+        research.event(Research.Event.correct, now()); status("目标/语气已修改，请重新生成");
+    }
+    public void generate(boolean auto) {
+        if (capturing && ((auto && uiVisible) || (revalidating && !uiVisible))) {
+            status("返回共享页后需两帧重新核验；控制界面只允许显式生成，不自动发送"); return;
+        }
+        if (!GenerationGate.allowed(research.condition, research.active, research.trial)) {
+            status("A 人工条件禁止模型请求；研究 B/C 请先开始试次"); return;
+        }
+        if (text.trim().isEmpty()) { status("请等待稳定文字或先输入文本"); return; }
+        if (paused && capturing) { status("采样已暂停，请恢复或停止录屏后使用手工模式"); return; }
+        autoAttempt = text; // explicit generation also consumes automatic dedup; failures never loop
+        if (client.busy() || gate.busy()) { status("上一请求仍在执行或取消中，请稍后手动重试"); return; }
+        if (Reply.boundary(text)) { invalidate(); reply = Reply.boundaryReply(); status("检测到明确勿扰：不生成追问或回复候选"); return; }
+        if (!settings.hasKey()) { status("未配置运行时密钥；OCR 和手工操作仍可用，请到设置填写"); return; }
+        long id = gate.begin(now(), research.condition, research.active, research.trial);
+        if (id < 0) { status("生成至少间隔 5 秒；请稍后手动重试"); return; }
+        reply = null; generation = id;
+        research.generated(id, 0, Research.Event.generate_start, now());
+        status("正在生成，最多 30 秒；可随时取消");
+        timeout = () -> {
+            if (gate.busy() && generation == id) {
+                research.generated(id, 0, Research.Event.generate_failed, now());
+                gate.cancel(); client.cancel(); reply = null; automatic = false;
+                status("已达 30 秒总预算；请求已废弃，可手动重试");
+            }
+        };
+        main.postDelayed(timeout, 30000);
+        boolean started = client.request(settings, text, goal, tone, main, (result, error) -> {
+            if (!gate.accepts(id, now())) {
+                if (gate.busy() && generation == id) {
+                    research.generated(id, 0, Research.Event.generate_failed, now());
+                    gate.cancel(); automatic = false; main.removeCallbacks(timeout);
+                    status("响应超出 30 秒预算，已丢弃；请手动重试");
+                }
+                return;
+            }
+            gate.finish(id, now());
+            main.removeCallbacks(timeout);
+            reply = result;
+            if (result == null) automatic = false;
+            research.generated(id, result == null ? 0 : result.candidates.size(),
+                    result == null ? Research.Event.generate_failed : Research.Event.generate_ok, now());
+            status(result == null ? error : "候选仅供核对；复制不代表发送或成功");
+        });
+        if (!started) { invalidate(); status("上一网络请求尚未退出，请稍后重试"); }
+    }
+    public void copy(int index, Reply displayed) {
+        if (capturing && revalidating && !uiVisible) return;
+        if (reply == null || reply != displayed || index < 0 || index >= reply.candidates.size()) return;
+        ClipboardManager cm = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+        ClipData clip = ClipData.newPlainText("Jev 候选（请人工核对）", reply.candidates.get(index));
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            android.os.PersistableBundle extras = new android.os.PersistableBundle();
+            extras.putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true); clip.getDescription().setExtras(extras);
+        }
+        cm.setPrimaryClip(clip);
+        research.copy(generation, index, now()); status("已由你点击复制；请自行粘贴核对，未自动发送");
+    }
+    public void changeCondition(String condition) {
+        invalidate(); research.condition(condition, now()); resetPreferences(); automatic = false;
+        status("条件已更改，旧结果及试次失效");
+    }
+    public void clearPreview() {
+        Bitmap previous = preview; preview = null; notifyChanged();
+        if (previous != null && !previous.isRecycled()) previous.recycle();
+    }
+    public void setPreview(Bitmap bitmap) {
+        Bitmap old = preview; preview = bitmap; notifyChanged();
+        if (old != null && !old.isRecycled()) old.recycle();
+    }
+    public void stop() {
+        if (capture != null) capture.stopCapture("已停止录屏，资源已释放；重新开始须系统授权");
+        else { automatic = false; unsafeFrame("已停止并废弃旧结果"); clearPreview(); }
+    }
+}

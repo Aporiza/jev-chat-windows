@@ -1,0 +1,259 @@
+package org.jevchat.mobile;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.uiautomator.By;
+import androidx.test.uiautomator.UiDevice;
+import androidx.test.uiautomator.UiObject2;
+import androidx.test.uiautomator.Until;
+import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.*;
+
+/** No real API keys, paid requests, personal chats or online model demo. */
+@RunWith(AndroidJUnit4.class)
+public class SmokeTest {
+    private final Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+    private final Context context = instrumentation.getTargetContext();
+    private Session session() { return ((JevApp) context.getApplicationContext()).session; }
+    private void main(Runnable action) { instrumentation.runOnMainSync(action); }
+    private void shell(String command) throws Exception {
+        ParcelFileDescriptor fd = instrumentation.getUiAutomation().executeShellCommand(command);
+        try (java.io.InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(fd)) {
+            byte[] buffer = new byte[1024]; while (in.read(buffer) != -1) { /* drain command completion */ }
+        }
+    }
+    @Before public void reset() throws Exception {
+        main(() -> {
+            Session s = session(); s.stop(); s.research.stop(s.now()); s.changeCondition("C");
+            s.previewWanted = false; s.left = 0; s.top = 12; s.right = 100; s.bottom = 82;
+        });
+        new SettingsStore(context).save(SettingsStore.DEFAULT_ENDPOINT, "gpt-6-astra", "", true);
+        shell("cmd appops set " + context.getPackageName() + " SYSTEM_ALERT_WINDOW deny");
+        shell("pm revoke " + context.getPackageName() + " android.permission.POST_NOTIFICATIONS");
+        UiDevice.getInstance(instrumentation).setOrientationNatural();
+    }
+    @After public void cleanup() throws Exception {
+        main(() -> session().stop());
+        new SettingsStore(context).save(SettingsStore.DEFAULT_ENDPOINT, "gpt-6-astra", "", true);
+        UiDevice.getInstance(instrumentation).unfreezeRotation();
+    }
+    private View find(View root, String label) {
+        if (root instanceof android.widget.TextView && label.contentEquals(((android.widget.TextView) root).getText())) return root;
+        if (root instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) {
+            View found = find(((ViewGroup) root).getChildAt(i), label); if (found != null) return found;
+        }
+        return null;
+    }
+    @Test public void launchWithoutKeyAndDeniedOverlayRemainsUsable() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                assertFalse(session().settings.hasKey());
+                View start = find(activity.getWindow().getDecorView(), "3 · 开始自动录屏 / 系统授权");
+                assertNotNull(start); start.performClick();
+                assertTrue(session().status.contains("先点击第 1 步"));
+                session().edit("Synthetic：你好，明天见");
+                session().generate(false);
+                assertTrue(session().status.contains("未配置运行时密钥"));
+                assertFalse(session().gate.busy());
+                assertNotNull(find(activity.getWindow().getDecorView(), "设置 · HTTPS 接口 / 模型 / 密钥"));
+            });
+        }
+    }
+    @Test public void settingsSaveEncryptsFakeKeyAndDestinationChangeClearsIt() throws Exception {
+        SettingsStore settings = new SettingsStore(context);
+        settings.save("https://example.invalid/v1/chat/completions", "synthetic-only", "synthetic-not-a-real-api-key", false);
+        assertEquals("synthetic-only", new SettingsStore(context).model());
+        assertEquals("synthetic-not-a-real-api-key", settings.key());
+        String encrypted = context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("ciphertext", "");
+        assertFalse(encrypted.contains("synthetic-not-a-real-api-key"));
+        settings.save(SettingsStore.DEFAULT_ENDPOINT, "synthetic-only", "", false);
+        assertFalse(settings.hasKey());
+        assertFalse(SettingsStore.validEndpoint("http://example.invalid"));
+        assertFalse(SettingsStore.validEndpoint("https://key@example.invalid"));
+    }
+    @Test public void settingsButtonSavesWithoutAnyKey() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> find(activity.getWindow().getDecorView(), "设置 · HTTPS 接口 / 模型 / 密钥").performClick());
+            UiDevice device = UiDevice.getInstance(instrumentation);
+            UiObject2 model = device.wait(Until.findObject(By.desc("模型 ID")), 5000);
+            assertNotNull(model); model.setText("synthetic-settings-test");
+            UiObject2 save = device.wait(Until.findObject(By.text("保存设置")), 5000);
+            assertNotNull(save); save.click();
+            device.waitForIdle();
+            assertEquals("synthetic-settings-test", new SettingsStore(context).model());
+        }
+    }
+    @Test public void copyRequiresActualButtonAndDoesNotLogSuccess() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                Session s = session();
+                s.reply = Reply.parse("{\"action\":\"reply\",\"uncertain\":true,\"quotes\":[\"你好\"],\"candidates\":[\"Synthetic 测试复制\"]}", "你好");
+                s.notifyChanged();
+                View copy = find(activity.getWindow().getDecorView(), "复制候选 1"); assertNotNull(copy);
+                copy.performClick();
+                android.content.ClipboardManager cm = activity.getSystemService(android.content.ClipboardManager.class);
+                assertNotNull(cm.getPrimaryClip());
+                assertEquals("Synthetic 测试复制", cm.getPrimaryClip().getItemAt(0).getText().toString());
+                assertTrue(s.status.contains("未自动发送"));
+            });
+        }
+    }
+    @Test public void manualConditionBlocksModelEvenWithFakeConfiguredKey() throws Exception {
+        new SettingsStore(context).save("https://example.invalid/v1/chat/completions", "synthetic", "fake-offline-key", false);
+        main(() -> {
+            Session s = session(); s.changeCondition("A"); s.edit("Synthetic 你好"); s.generate(false);
+            assertFalse(s.gate.busy()); assertTrue(s.status.contains("禁止模型请求"));
+        });
+    }
+    @Test public void bundledChineseOcrRecognizesSyntheticCanvas() throws Exception {
+        Bitmap bitmap = Bitmap.createBitmap(900, 300, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap); canvas.drawColor(Color.WHITE);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG); paint.setColor(Color.BLACK); paint.setTextSize(70);
+        canvas.drawText("你好，明天一起吃饭", 35, 130, paint);
+        TextRecognizer recognizer = TextRecognition.getClient(new ChineseTextRecognizerOptions.Builder().build());
+        try {
+            String text = Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0)), 30, TimeUnit.SECONDS).getText();
+            assertTrue("Bundled synthetic Chinese OCR must recognize Chinese", text.contains("你好") && text.contains("明天"));
+        } finally { recognizer.close(); bitmap.recycle(); }
+    }
+    private void waitFor(java.util.function.BooleanSupplier predicate, long timeout) {
+        long end = SystemClock.elapsedRealtime() + timeout;
+        while (SystemClock.elapsedRealtime() < end) {
+            AtomicBoolean result = new AtomicBoolean(); main(() -> result.set(predicate.getAsBoolean()));
+            if (result.get()) return;
+            SystemClock.sleep(250);
+        }
+        fail("Timed out waiting for synthetic capture state; inspect retained logcat");
+    }
+    private void duringFreshFrameWait(Runnable action) {
+        long until = SystemClock.elapsedRealtime() + 10000;
+        while (SystemClock.elapsedRealtime() < until) {
+            AtomicBoolean ran = new AtomicBoolean();
+            main(() -> {
+                if (session().capture != null && session().capture.waitingForFreshFrame()) {
+                    action.run(); ran.set(true);
+                }
+            });
+            if (ran.get()) return;
+            SystemClock.sleep(10);
+        }
+        fail("Never entered fresh-frame wait; cannot claim cancellation regression covered");
+    }
+    @Test public void controlsPreserveCorrectionAndTrialUntilReturnedScreenActuallyChanges() {
+        main(() -> {
+            Session s = session(); s.capturing = true;
+            try {
+                s.ocr("原始 OCR 你好"); s.ocr("原始 OCR 你好");
+                s.research.start(true, s.now()); s.research.begin("SYN-0001", s.now());
+                s.suspendForControls("synthetic control entry"); s.uiVisible = true;
+                assertEquals("原始 OCR 你好", s.text); assertTrue(s.research.trial);
+                s.edit("人工纠正：你好"); s.preferences("保留目标", "保留语气");
+                s.uiVisible = false; s.suspendForControls("synthetic control return");
+                s.generate(false); assertFalse(s.gate.busy()); assertTrue(s.revalidating);
+                s.ocr("原始 OCR 你好"); assertTrue(s.revalidating);
+                assertEquals("人工纠正：你好", s.text); assertTrue(s.research.trial);
+                s.ocr("原始 OCR 你好"); assertFalse(s.revalidating);
+                assertEquals("人工纠正：你好", s.text); assertEquals("保留目标", s.goal);
+                assertTrue(s.research.trial);
+                s.suspendForControls("synthetic second return"); s.ocr("另一聊天");
+                assertFalse(s.research.trial); assertEquals("", s.text);
+            } finally { s.capturing = false; s.uiVisible = false; s.research.stop(s.now()); s.stop(); }
+        });
+    }
+    @Test public void rejectingSystemProjectionDoesNotStartService() throws Exception {
+        UiDevice device = UiDevice.getInstance(instrumentation);
+        Intent intent = new Intent().setClassName(context, "org.jevchat.mobile.SyntheticCaptureActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try (ActivityScenario<Activity> scenario = ActivityScenario.launch(intent)) {
+            UiObject2 begin = device.wait(Until.findObject(By.text("Synthetic · 系统录屏授权")), 5000);
+            assertNotNull(begin); begin.click();
+            UiObject2 cancel = device.wait(Until.findObject(By.res("android", "button2")), 5000);
+            assertNotNull(cancel); cancel.click(); device.waitForIdle();
+            main(() -> { assertFalse(session().capturing); assertNull(session().capture); });
+        }
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> assertNotNull(find(activity.getWindow().getDecorView(), "编辑 / 手工文本备用")));
+        }
+    }
+    @Test public void realSystemProjectionPermissionStaticFramesRotationAndStop() throws Exception {
+        shell("cmd appops set " + context.getPackageName() + " SYSTEM_ALERT_WINDOW allow");
+        UiDevice device = UiDevice.getInstance(instrumentation);
+        main(() -> { session().top = 0; session().bottom = 100; });
+        Intent intent = new Intent().setClassName(context, "org.jevchat.mobile.SyntheticCaptureActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try (ActivityScenario<Activity> scenario = ActivityScenario.launch(intent)) {
+            UiObject2 begin = device.wait(Until.findObject(By.text("Synthetic · 系统录屏授权")), 5000);
+            assertNotNull(begin); begin.click();
+            // Android 34 AOSP: explicit UI approval, never bypassed with appops/project grant.
+            UiObject2 mode = device.wait(Until.findObject(By.res("com.android.systemui", "screen_share_mode_spinner")), 1500);
+            if (mode != null) {
+                mode.click();
+                UiObject2 entire = device.wait(Until.findObject(By.textContains("Entire screen")), 3000);
+                if (entire == null) entire = device.wait(Until.findObject(By.textContains("entire screen")), 1500);
+                assertNotNull("Select full screen explicitly for synthetic smoke", entire); entire.click();
+            }
+            UiObject2 approve = device.wait(Until.findObject(By.res("android", "button1")), 5000);
+            assertNotNull("System MediaProjection consent must be present", approve); approve.click();
+            waitFor(() -> session().capturing, 10000);
+            waitFor(() -> session().text.contains("你好") && session().text.contains("明天"), 30000);
+            main(() -> assertFalse(session().text.contains("生成 / 手动重试")));
+            main(() -> {
+                session().research.start(true, session().now());
+                session().research.begin("SYN-0001", session().now());
+            });
+            // Reproduce the worst callback order during the 250ms detached-surface wait.
+            // Visibility injection is a state regression, NOT a claimed single-App UI test.
+            duringFreshFrameWait(() -> {
+                session().capture.sharedVisibilityChanged(false);
+                context.startActivity(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            });
+            waitFor(() -> session().uiVisible, 5000);
+            main(() -> {
+                assertTrue(session().text.contains("你好")); assertTrue(session().research.trial);
+                session().edit("Synthetic 人工纠正保留"); session().preferences("纠正目标", "纠正语气");
+            });
+            device.pressBack(); waitFor(() -> !session().uiVisible, 5000);
+            main(() -> session().capture.sharedVisibilityChanged(true));
+            waitFor(() -> !session().revalidating, 30000);
+            main(() -> {
+                assertEquals("Synthetic 人工纠正保留", session().text);
+                assertEquals("纠正目标", session().goal); assertTrue(session().research.trial);
+                session().research.end(Research.Outcome.success, session().now());
+            });
+            device.unfreezeRotation();
+            java.util.concurrent.atomic.AtomicReference<Activity> screen = new java.util.concurrent.atomic.AtomicReference<>();
+            scenario.onActivity(screen::set);
+            duringFreshFrameWait(() -> screen.get().setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+            SystemClock.sleep(2000);
+            waitFor(() -> session().capturing && session().text.contains("你好"), 30000);
+            main(() -> { session().capture.pause(true); assertTrue(session().text.isEmpty()); assertNull(session().reply); });
+            main(() -> session().capture.pause(false));
+            waitFor(() -> session().text.contains("你好"), 30000);
+            // Same service STOP action used by the foreground notification.
+            context.startService(new Intent(context, CaptureService.class).setAction(CaptureService.STOP));
+            waitFor(() -> !session().capturing && session().capture == null && session().text.isEmpty(), 5000);
+            main(() -> assertNull(session().reply));
+        }
+    }
+}
