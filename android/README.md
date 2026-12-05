@@ -6,7 +6,7 @@
 
 工程绝对路径：`/Users/liu/Documents/ChatGPT/人机交互 2/jev-chat-push/android`。
 
-用户审查并提交/推送 `codex/android-mobile` 后，工作流 `/Users/liu/Documents/ChatGPT/人机交互 2/jev-chat-push/.github/workflows/android.yml` 自动运行；也支持 `workflow_dispatch`（新工作流首次出现在非默认分支时，优先使用分支 push 触发）。代理未提交或 push。
+主代理负责审查、提交/推送 `codex/android-mobile`、跟进云构建并下载 APK；本产品代码代理不提交或 push，也不要求终端用户手工执行。分支推送后，工作流 `/Users/liu/Documents/ChatGPT/人机交互 2/jev-chat-push/.github/workflows/android.yml` 自动运行；也支持 `workflow_dispatch`（新工作流首次出现在非默认分支时，优先使用分支 push 触发）。
 
 固定环境：Ubuntu、JDK 17、Gradle 8.9、AGP 8.7.3、compile/target SDK 35、min SDK 26。CI 使用 `gradle/actions/setup-gradle` 安装指定版本，**没有 Gradle wrapper，不能运行 `./gradlew`**。CI 工作区根目录运行：
 
@@ -38,8 +38,10 @@ Debug APK 是开发验收包，不是正式商店签名版本。不同 CI runner
 
 - MediaProjection 前台服务、通知停止、每会话一次 `createVirtualDisplay`；旋转以 `resize/setSurface` 调整，不复用许可创建第二个显示。`START_NOT_STICKY`，没有 BOOT 接收器。
 - 采样前隐藏整个悬浮层，暂时 detach Surface，等待合成、清空旧帧，再 attach **同一个 VirtualDisplay**，仅接受更新 timestamp；取得帧后恢复悬浮层。这个过程也用于获取静止聊天的新鲜画面，不把同一截图当第二帧。OEM 的重新合成行为仍需真机验证，取不到新帧会明确报错而非复用截图。
+- 等帧取消不依赖 OCR 完成回调：所有非 closed 的 `cancelFrame()` 都恢复同一显示的 Surface、恢复安全的悬浮层状态并重新调度 tick。旧的 250ms attach 通过 sampleSequence 失效；切控制界面、旋转/resize、可见性变化不会把采样停在无后续回调的状态。
 - 最长边 1280，按 pixel/row stride 裁剪；最多一帧 OCR 在途。OCR 本地错误/空帧会作废旧内容并重试；OCR 超时会终止会话。本应用界面可见时不采样，悬浮窗也暂隐藏，避免反馈/遮挡设置。
-- Android 14 单应用共享窗口暂不可见时作废候选与试次。例外：因打开本应用纠正界面而不可见，废弃候选但保留上次文字与当前试次供人工纠正；返回共享应用后恢复新帧验证，文字变化仍会中断试次。全屏共享不能可靠自动确认前台 App 或同名/同文本聊天，换聊天请按“切换聊天 / 清空旧上下文”。任何 OCR 文字变化立即废弃旧候选，研究试次保守中断。
+- Android 14 单应用共享可见性与控制 Activity 生命周期分开跟踪。进入本应用控制界面暂停采样、废弃生成和候选，但保留已确认文字、人工纠正、目标/语气与试次，允许在该界面确认结果或显式生成；自动生成不运行。返回共享页后必须重新取得两张新帧，比对**原始 OCR 基线**而非人工纠正文案；核验前禁止共享页生成/复制。原始内容相同则保留纠正和试次；首帧文字变化立即失效。
+- 悬浮窗打开控制界面前标记进入意图；Activity onCreate/onStart 也更新状态。针对系统 `visibility=false` 先于 Activity 回调、或 onStop 先于共享页可见回调的顺序，使用最多 2 秒过渡判别窗口；期间不采样、不保留旧候选，不进行不可逆的试次清空。持续不可见且不在控制界面则判定共享上下文丢失并清空/中断。撤销、锁屏、停止不等待过渡期。极慢 OEM 生命周期可能超过窗口，按保守丢失处理，需实机验收。全屏共享不能可靠自动确认前台 App 或同名/同文本聊天，换聊天请按“切换聊天 / 清空旧上下文”。
 - 撤销录屏、锁屏/熄屏、通知停止、移除任务、悬浮权限撤销均释放服务资源并取消请求。ML Kit 正在读取的 bitmap 只在它的完成回调后回收，避免 native use-after-free；识别器和录屏资源立即关闭，迟到结果绝不提交。
 - 尊重 FLAG_SECURE；本应用含敏感文字/设置的窗口也设置 FLAG_SECURE，系统截图或录屏可能显示黑块，这是保护行为，不提供绕过。
 - 仅 OpenAI-compatible **Chat Completions**，不实现 Responses API、Anthropic 原生 Messages、Gemini 原生接口。支持能提供该协议及 JSON object 输出的自定义 HTTPS 服务；不自动发现模型、不自动换服务、不探测付费 API。兼容服务拒绝 `response_format=json_object` 时会报 HTTP 错误，不偷偷降级到不严格格式。
@@ -64,7 +66,8 @@ Debug APK 是开发验收包，不是正式商店签名版本。不同 CI runner
 ## 测试与尚待验收
 
 - **已实际运行**：Windows 原有离线 unittest 78 项通过；XML 可解析；shell `bash -n`；`git diff --check`。
-- **已编写、待 CI 执行**：纯 Java JUnit 覆盖 JSON/证据/边界/stride/稳定去重/超时/取消/单在途/A 禁网络/研究白名单；设备 smoke 覆盖无 key/拒绝悬浮权限、拒绝系统录屏权限、设置保存与加密、复制按钮、A 禁网络、bundled Canvas synthetic 中文识别、实际 MediaProjection 系统 UI 许可、静态画面采样、旋转、暂停/恢复、停止。
+- **已编写、待 CI 执行**：42 项纯 Java JUnit 覆盖 JSON/证据/边界/stride/稳定去重/超时/取消/单在途/A 禁网络/研究白名单，以及可见性先后两种生命周期顺序、返回过渡期、真正上下文丢失、两新帧重验证。9 项设备测试覆盖无 key/拒绝悬浮权限、拒绝系统录屏权限、设置保存与加密、复制按钮、A 禁网络、bundled Canvas synthetic 中文识别、实际 MediaProjection 系统 UI 许可、静态画面采样、等待帧时进入 MainActivity/可见性取消/请求旋转、返回后恢复 OCR、暂停/恢复、停止。
+- 可见性顺序回归用实际服务入口注入 false/true，配合真实系统授权的**全屏 synthetic** 录屏及真实 Activity 切换；另有 Session 状态测试验证人工纠正/目标/试次保留与真实内容变化时中断。这不是自动化微信单 App 选择器实测，后者仍待 Android 14+ 真机验证。
 - synthetic 屏幕 Activity 仅 debug 存在且不 exported，无在线模型演示；测试密钥只有固定无效假值，测试绝不请求付费模型。仿真系统 UI 选择器变化会使 smoke 明确失败，不能 skip 或伪称通过，需根据保留日志修复。
 - **待真机**：Android 26/33/34/35、微信单 App 分享、全屏反馈隔离、旋转/分屏、锁屏/系统撤销/后台杀进程、不同厂商权限、电量策略、字体和无 GMS 手机。本地静态检查不能证明这些通过。
 

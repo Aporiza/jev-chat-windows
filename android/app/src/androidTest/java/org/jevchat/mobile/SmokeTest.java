@@ -241,6 +241,15 @@ public class SmokeTest {
                 assertEquals("纠正目标", session().goal); assertTrue(session().research.trial);
                 session().research.end(Research.Outcome.success, session().now());
             });
+            // A visibility cancellation must recover even with no Activity or OCR callback
+            // left to schedule a tick. Keep this within the context-loss transition window.
+            duringFreshFrameWait(() -> {
+                CaptureService capture = session().capture;
+                capture.sharedVisibilityChanged(false);
+                session().main.postDelayed(() -> capture.sharedVisibilityChanged(true), 100);
+            });
+            waitFor(() -> !session().revalidating, 30000);
+            main(() -> assertEquals("Synthetic 人工纠正保留", session().text));
             device.unfreezeRotation();
             java.util.concurrent.atomic.AtomicReference<Activity> screen = new java.util.concurrent.atomic.AtomicReference<>();
             scenario.onActivity(screen::set);

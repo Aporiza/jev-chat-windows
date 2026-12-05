@@ -135,7 +135,9 @@ public final class CaptureService extends Service {
         if (w < 2 || h < 2) return;
         float scale = Math.min(1f, 1280f / Math.max(w, h));
         if (Math.round(w * scale) == width && Math.round(h * scale) == height) return;
-        epoch++; cancelFrame(); s.unsafeFrame("共享画面尺寸变化，正在重新同步识别区域");
+        epoch++; cancelFrame();
+        if (closed) return;
+        s.unsafeFrame("共享画面尺寸变化，正在重新同步识别区域");
         ImageReader old = reader;
         try {
             display.setSurface(null); allocate(w, h);

@@ -2,11 +2,20 @@
 
 ## 决策与边界
 
-保留 Windows；独立 `android/` Java + Android Views 工程，min 26 / target、compile 35，AGP 8.7.3 / Gradle 8.9 / JDK 17。不是网页、小程序或 WebView。使用 bundled ML Kit 中文 16.0.1，不依赖下载识别模型。开发环境不安装 Android 工具，不读取开发密钥、不 push；用户负责提交、CI 与 APK 下载。
+保留 Windows；独立 `android/` Java + Android Views 工程，min 26 / target、compile 35，AGP 8.7.3 / Gradle 8.9 / JDK 17。不是网页、小程序或 WebView。使用 bundled ML Kit 中文 16.0.1，不依赖下载识别模型。开发环境不安装 Android 工具，不读取开发密钥、不 push；提交、CI 与 APK 下载由主代理负责。
+
+分工更新：提交/push/CI 跟进与 APK 下载由主代理负责，不要求终端用户手工执行；本产品代码代理仅修改代码、测试、设计/计划和构建配置。
 
 主流程：明确悬浮窗/通知/系统录屏授权 → 非粘性 mediaProjection 前台服务 → 每约两秒隐藏悬浮层、清除排队帧、等待新 timestamp → 降采样/区域裁剪 → 单帧本地 OCR → 两帧稳定 → 人工确认生成或单独同意自动发送 → 严格校验 JSON/引用 → 最多三个候选，仅按钮复制。
 
 Android 14 每次会话重新请求系统许可，优先引导单 App 共享微信；旧系统/全屏共享会读取其他可见应用，不能保证仅微信。不得绕过 FLAG_SECURE。只创建一次 VirtualDisplay；尺寸变化使用 resize/setSurface。onStop、锁屏、停止、权限丢失释放资源并作废异步结果。暂停停止采样和生成，恢复沿用尚有效的同一会话；完全停止后须重新授权。
+
+### 首轮 CI 前审查修复
+
+- 任意非 closed 等帧取消都承担恢复 Surface/悬浮层并重新调度 tick 的责任，不能依赖被取消的超时/attach 或不存在的 OCR completion。sampleSequence 拒绝旧 attach。保留静态帧 detach/reattach 同一显示的策略。
+- 用独立 CaptureVisibility 跟踪控制界面/共享可见性；悬浮入口提前标记，onCreate/onStart 校正；visibility=false 与生命周期顺序使用两秒过渡判别，不立即删除文本/试次。持续不可见且非控制界面则真正失效；撤销/锁屏/停止立即失效，不走宽限。
+- 控制界面保留已确认文本、人工纠正、目标/语气、试次，暂停自动采集/生成并取消旧请求。返回后两张新鲜帧重验证原始 OCR 基线（不拿纠正文案当屏幕基线），核验前不在悬浮页生成/复制；首帧不同立即清空/中断。
+- 可重复纯状态测试覆盖回调顺序；设备回归在真实授权的全屏 synthetic 等帧窗口打开真实 MainActivity、注入可见性先到顺序并请求旋转，检查调度恢复。这不冒充微信单 App 选择器已实测。
 
 ## 模块
 
