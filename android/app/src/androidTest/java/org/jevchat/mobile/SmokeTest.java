@@ -33,6 +33,16 @@ import org.junit.Rule;
 import org.junit.rules.TestName;
 import org.junit.runner.RunWith;
 import static org.junit.Assert.*;
+import static androidx.test.espresso.Espresso.onView;
+import static androidx.test.espresso.action.ViewActions.click;
+import static androidx.test.espresso.action.ViewActions.closeSoftKeyboard;
+import static androidx.test.espresso.action.ViewActions.replaceText;
+import static androidx.test.espresso.action.ViewActions.scrollTo;
+import static androidx.test.espresso.assertion.ViewAssertions.matches;
+import static androidx.test.espresso.matcher.RootMatchers.isDialog;
+import static androidx.test.espresso.matcher.ViewMatchers.withContentDescription;
+import static androidx.test.espresso.matcher.ViewMatchers.withId;
+import static androidx.test.espresso.matcher.ViewMatchers.withText;
 
 /** No real API keys, paid requests, personal chats or online model demo. */
 @RunWith(AndroidJUnit4.class)
@@ -43,7 +53,7 @@ public class SmokeTest {
     private final Context context = instrumentation.getTargetContext();
     private Session session() { return ((JevApp) context.getApplicationContext()).session; }
     private void main(Runnable action) { instrumentation.runOnMainSync(action); }
-    /** Test APK only: synthetic runs may persist hierarchy; production does not call this. */
+    /** Test APK only. Emit before UTP uninstalls the app; never depend on adb pull afterwards. */
     private String diagnostics(String stage) {
         java.util.concurrent.atomic.AtomicReference<String> snapshot = new java.util.concurrent.atomic.AtomicReference<>();
         main(() -> {
@@ -54,19 +64,29 @@ public class SmokeTest {
                     + "\n" + (s.capture == null ? "service=absent" : s.capture.diagnostics()));
         });
         String state = snapshot.get();
-        android.util.Log.i("JevSyntheticTest", state);
+        String name = testName.getMethodName() + "-" + (++diagnosticSequence) + "-" + stage;
+        emitDiagnostic(name + "-state", state);
         try {
-            java.io.File dir = new java.io.File(context.getExternalFilesDir(null), "synthetic-diagnostics");
-            if (!dir.isDirectory() && !dir.mkdirs()) throw new java.io.IOException();
-            String name = testName.getMethodName() + "-" + (++diagnosticSequence) + "-" + stage;
-            try (java.io.OutputStream out = new java.io.FileOutputStream(new java.io.File(dir, name + ".txt"))) {
-                out.write(state.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            try (java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream()) {
+                UiDevice.getInstance(instrumentation).dumpWindowHierarchy(out);
+                emitDiagnostic(name + "-hierarchy", out.toString(java.nio.charset.StandardCharsets.UTF_8.name()));
             }
-            UiDevice.getInstance(instrumentation).dumpWindowHierarchy(new java.io.File(dir, name + ".xml"));
         } catch (Exception e) {
-            android.util.Log.w("JevSyntheticTest", "Synthetic diagnostics file write failed");
+            emitDiagnostic(name + "-hierarchy", "synthetic hierarchy unavailable");
         }
         return state;
+    }
+    private void emitDiagnostic(String name, String value) {
+        // Under logcat's per-entry byte limit even for Chinese; indexed chunks are reassemblable.
+        int chunks = (value.length() + 899) / 900;
+        for (int i = 0; i < chunks; i++) {
+            String line = "synthetic=true " + name + " part=" + (i + 1) + "/" + chunks + " "
+                    + value.substring(i * 900, Math.min(value.length(), (i + 1) * 900));
+            android.util.Log.i("JevSyntheticTest", line);
+            android.os.Bundle report = new android.os.Bundle();
+            report.putString(Instrumentation.REPORT_KEY_STREAMRESULT, line + "\n");
+            instrumentation.sendStatus(2, report);
+        }
     }
     private void shell(String command) throws Exception {
         ParcelFileDescriptor fd = instrumentation.getUiAutomation().executeShellCommand(command);
@@ -126,14 +146,27 @@ public class SmokeTest {
     }
     @Test public void settingsButtonSavesWithoutAnyKey() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            scenario.onActivity(activity -> find(activity.getWindow().getDecorView(), "设置 · HTTPS 接口 / 模型 / 密钥").performClick());
-            UiDevice device = UiDevice.getInstance(instrumentation);
-            UiObject2 model = device.wait(Until.findObject(By.desc("模型 ID")), 5000);
-            assertNotNull(model); model.setText("synthetic-settings-test");
-            UiObject2 save = device.wait(Until.findObject(By.text("保存设置")), 5000);
-            assertNotNull(save); save.click();
-            device.waitForIdle();
-            assertEquals("synthetic-settings-test", new SettingsStore(context).model());
+            try {
+                onView(withText("设置 · HTTPS 接口 / 模型 / 密钥")).perform(scrollTo(), click());
+                onView(withContentDescription("模型 ID")).inRoot(isDialog())
+                        .perform(scrollTo(), replaceText("synthetic-settings-test"), closeSoftKeyboard())
+                        .check(matches(withText("synthetic-settings-test")));
+                diagnostics("settings-input-verified");
+                onView(withId(android.R.id.button1)).inRoot(isDialog())
+                        .check(matches(withText("保存设置"))).perform(click());
+                waitFor(() -> "synthetic-settings-test".equals(session().settings.model())
+                        && session().status.startsWith("设置已保存"), 5000);
+                assertEquals("synthetic-settings-test", new SettingsStore(context).model());
+                assertFalse(new SettingsStore(context).hasKey());
+                // Reopen via the actual button: persistence must also populate the real field.
+                onView(withText("设置 · HTTPS 接口 / 模型 / 密钥")).perform(scrollTo(), click());
+                onView(withContentDescription("模型 ID")).inRoot(isDialog())
+                        .check(matches(withText("synthetic-settings-test")));
+                onView(withId(android.R.id.button2)).inRoot(isDialog()).perform(click());
+            } catch (AssertionError | RuntimeException failure) {
+                diagnostics("settings-failure-before-close");
+                throw failure;
+            }
         }
     }
     @Test public void copyRequiresActualButtonAndDoesNotLogSuccess() {
@@ -226,10 +259,13 @@ public class SmokeTest {
             diagnostics("system-permission-before-back");
             assertNotNull("Must be the real SystemUI permission dialog before pressing Back", permission);
             assertEquals("com.android.systemui", device.getCurrentPackageName());
-            assertTrue(device.pressBack());
+            // UIAutomator may return false after its accessibility-event timeout even when
+            // Back closed SystemUI. The Activity result below is the authoritative outcome.
+            device.pressBack();
             waitFor(() -> target.get().permissionResultReceived, 5000);
             main(() -> assertEquals(Activity.RESULT_CANCELED, target.get().permissionResult));
             main(() -> { assertFalse(session().capturing); assertNull(session().capture); });
+            diagnostics("system-permission-canceled-callback-verified");
         }
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             scenario.onActivity(activity -> assertNotNull(find(activity.getWindow().getDecorView(), "编辑 / 手工文本备用")));
