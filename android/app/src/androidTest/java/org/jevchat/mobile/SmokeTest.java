@@ -217,6 +217,8 @@ public class SmokeTest {
         UiDevice device = UiDevice.getInstance(instrumentation);
         Intent intent = new Intent().setClassName(context, "org.jevchat.mobile.SyntheticCaptureActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try (ActivityScenario<Activity> scenario = ActivityScenario.launch(intent)) {
+            java.util.concurrent.atomic.AtomicReference<SyntheticCaptureActivity> target = new java.util.concurrent.atomic.AtomicReference<>();
+            scenario.onActivity(activity -> target.set((SyntheticCaptureActivity) activity));
             UiObject2 begin = device.wait(Until.findObject(By.text("Synthetic · 系统录屏授权")), 5000);
             assertNotNull(begin); begin.click();
             // Actual CI shows MediaProjectionPermissionActivity and button1, not button2.
@@ -224,8 +226,6 @@ public class SmokeTest {
             diagnostics("system-permission-before-back");
             assertNotNull("Must be the real SystemUI permission dialog before pressing Back", permission);
             assertEquals("com.android.systemui", device.getCurrentPackageName());
-            java.util.concurrent.atomic.AtomicReference<SyntheticCaptureActivity> target = new java.util.concurrent.atomic.AtomicReference<>();
-            scenario.onActivity(activity -> target.set((SyntheticCaptureActivity) activity));
             assertTrue(device.pressBack());
             waitFor(() -> target.get().permissionResultReceived, 5000);
             main(() -> assertEquals(Activity.RESULT_CANCELED, target.get().permissionResult));

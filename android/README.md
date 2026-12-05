@@ -1,6 +1,13 @@
 # Jev 原生 Android（mobile-v1）
 
-**交付状态：产品代码、测试与 CI 已写入；本机没有 Java/Gradle/Android SDK，未执行 Android 构建或设备测试，尚无已验证 APK。请以真实 Actions 结果为准。** 保留 Windows 产品实现。不是微信小程序、网页或 WebView；Java + Android Views。
+**交付状态（2026-12-05）：HEAD `1bc087e` 云端 build 成功、42 项 JUnit 通过、lint 无 errors，APK 已由主代理下载；Android 34 设备测试 9 项中 7 项通过、2 项失败，尚未完成可用性验收。本轮修复待下一次 CI，不能把已有 APK 等同全流程通过。** 本机没有 Java/Gradle/Android SDK，未本机构建。保留 Windows 产品实现。不是微信小程序、网页或 WebView；Java + Android Views。
+
+### 第二轮设备失败修复（待第三轮 CI）
+
+- 授权取消：实际 SystemUI 启动了 MediaProjectionPermissionActivity，但没有测试假定的 `android:id/button2`。改为确认 SystemUI 的许可界面及确认按钮存在，保存 hierarchy，再按 Back；必须实际收到 `RESULT_CANCELED` 且录屏服务未启动。没有绕过许可。
+- 采样：日志显示每两秒 OFF/ON 与 content recording 重启；录屏阶段没有 OCR process，独立 bundled Canvas OCR 成功。代码中重复 visible=true 也会 cancelFrame/disarm，这是 reattach 后丢弃待采样帧的错误路径；现改为仅真正可见性变化才取消，并增加重复通知回归。旧日志没有帧/回调计数，修复效果仍以新 CI 为准，不声称已实证排除所有像素或 timestamp 问题。
+- 增加仅内存、无正文的 samples/frames/unarmed/stale/pixelErrors/timeouts/visibility/OCR 计数；生产不打印。只有 instrumentation synthetic 测试读取状态并保存 hierarchy，超时在 Activity 清理前保存。CI 拉取到已有 device report artifact 下的 `synthetic-diagnostics`，不写截图、原文或密钥日志。
+- 本轮新增 1 项 JUnit（合计 43），设备仍为 9 项，保持 30 秒及“你好/明天”核心 OCR 断言，不 skip。下方“待执行”列表描述首轮计划，`1bc087e` 的实际执行状态以本节为准。
 
 ## 构建与 APK
 
