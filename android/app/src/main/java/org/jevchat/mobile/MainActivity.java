@@ -51,6 +51,8 @@ public final class MainActivity extends Activity implements Session.Listener {
         Ui.text(root, "Jev · 原生 Android 聊天辅助").setTextSize(24);
         Ui.text(root, "自动录屏 → 本地中文 OCR → 核对 → 候选 → 你点击复制。绝不自动填入或发送。截图与聊天只在内存；本应用界面可见时暂不采样，避免反馈。没有密钥也能识别。\n说话人不确定：不把左右气泡伪装为身份判断。");
         status = Ui.text(root, ""); status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        android.widget.Button api = Ui.button(root, "API 接入 · 服务商 / 模型 / 密钥", v -> settingsDialog());
+        api.setTextColor(0xffffffff); api.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff18794e));
         Ui.button(root, "1 · 授权在其他应用上层显示", v -> overlayPermission());
         Ui.button(root, "2 · 通知权限（Android 13+）", v -> notificationPermission());
         Ui.button(root, "3 · 开始自动录屏 / 系统授权", v -> captureConsent());
@@ -61,7 +63,6 @@ public final class MainActivity extends Activity implements Session.Listener {
         Ui.button(root, "切换聊天 / 清空旧上下文", v -> {
             if (s.capture != null) s.capture.regionChanged(); else s.unsafeFrame("上下文已清空；手动换聊天后请重新核对");
         });
-        Ui.button(root, "设置 · HTTPS 接口 / 模型 / 密钥", v -> settingsDialog());
         Ui.text(root, "识别内容（两帧稳定后接受；文字变化立即废弃旧候选）");
         transcript = Ui.text(root, ""); transcript.setTextIsSelectable(true);
         Ui.button(root, "编辑 / 手工文本备用", v -> editDialog());
@@ -203,25 +204,46 @@ public final class MainActivity extends Activity implements Session.Listener {
     private void settingsDialog() {
         if (s.research.active) { s.status("研究会话锁定接口、模型与密钥；请先结束会话"); return; }
         LinearLayout box = Ui.column(this);
+        Ui.text(box, ApiConfiguration.PRIVACY);
         Ui.text(box, "仅 OpenAI-compatible Chat Completions；不支持 Anthropic/Gemini 原生协议。填写完整 HTTPS URL（含 /chat/completions）。换端点会清除旧密钥，必须重新输入。");
-        EditText endpoint = Ui.edit(box, "HTTPS endpoint", s.settings.endpoint(), 500);
+        EditText endpoint = Ui.edit(box, "服务商 HTTPS 地址（完整 endpoint）", s.settings.endpoint(), 500);
         endpoint.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         EditText model = Ui.edit(box, "模型 ID", s.settings.model(), 150);
         EditText key = Ui.edit(box, "新的运行时 API key（留空保留；不显示旧值）", "", 2048);
         key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        key.setTransformationMethod(android.text.method.PasswordTransformationMethod.getInstance());
+        endpoint.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) { key.setText(""); }
+            @Override public void afterTextChanged(android.text.Editable text) { }
+        });
         if (Build.VERSION.SDK_INT >= 26) key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        CheckBox delete = new CheckBox(this); delete.setText("删除已保存密钥"); box.addView(delete);
+        CheckBox delete = new CheckBox(this); delete.setText("删除本地密钥（不等于服务商吊销）"); box.addView(delete);
+        delete.setOnCheckedChangeListener((button, checked) -> { if (checked) key.setText(""); key.setEnabled(!checked); });
+        CheckBox consent = new CheckBox(this); consent.setText(ApiConfiguration.ACK); consent.setSaveEnabled(false); box.addView(consent);
+        TextView feedback = Ui.text(box, ""); feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         ScrollView scroll = new ScrollView(this); scroll.addView(box);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("服务设置 · AES-GCM 加密密钥").setView(scroll)
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(ApiConfiguration.TITLE).setView(scroll)
                 .setNegativeButton("取消", null).setPositiveButton("保存设置", null).create();
+        dialog.setOnDismissListener(d -> key.setText(""));
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             try {
+                ApiConfiguration.validate(s.settings.endpoint(), s.settings.model(), endpoint.getText().toString().trim(),
+                        model.getText().toString().trim(), key.getText().toString(), delete.isChecked(), consent.isChecked());
                 s.invalidate(); s.automatic = false;
-                s.settings.save(endpoint.getText().toString().trim(), model.getText().toString().trim(), key.getText().toString().trim(), delete.isChecked());
-                key.setText(""); dialog.dismiss(); s.status("设置已保存；自动发送同意已重置。模型是否可用取决于所选服务");
-            } catch (Exception e) { s.status("保存失败：检查 HTTPS 地址、模型与设备密钥库；未回显敏感内容"); }
+                s.settings.save(endpoint.getText().toString().trim(), model.getText().toString().trim(), key.getText().toString(), delete.isChecked(), consent.isChecked());
+                key.setText(""); dialog.dismiss(); s.status("设置已保存；自动发送同意已重置。"
+                        + (delete.isChecked() ? "本地密钥已删除；不等于服务商吊销，也不能撤回已发请求。" : "更换地址不会复用旧密钥。模型是否可用取决于所选服务"));
+            } catch (IllegalArgumentException e) {
+                feedback.setText("未保存：请检查 HTTPS 地址、模型与密钥格式，并勾选已阅读并了解声明。");
+                scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+            } catch (Exception e) {
+                feedback.setText("保存失败：检查设备密钥库；未回显敏感内容。请重试，不能视为删除成功。");
+                scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+            }
         }));
         dialog.show();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
     private void regionDialog() {
         LinearLayout box = Ui.column(this);

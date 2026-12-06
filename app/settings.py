@@ -10,8 +10,9 @@ from __future__ import annotations
 import ctypes
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from hashlib import sha256
+from urllib.parse import urlsplit
 
 import sys  # 只为下面这一处：打包后 __file__ 指向临时解包目录，config.json 得放在 exe 旁边才存得住
 
@@ -24,6 +25,49 @@ _DEFAULT_RELATIONSHIP = "unspecified"
 _DEFAULT_CONTEXT = 10
 _DEFAULT_JEV = "openrouter"
 _DEFAULT_DRAFT = "deepseek"
+
+API_PRIVACY_TITLE = "API 接入与隐私声明"
+API_PRIVACY = (
+    "密钥只在本机保存，项目不收集密钥、不上传项目方服务器。Windows 使用进程环境变量和 "
+    "HKCU\\Environment 用户注册表保存，不是加密存储。\n"
+    "调用（包括获取模型列表）时，密钥会发送给你所选的 API 服务商用于认证，请确认并信任该地址；"
+    "对话内容会发送给所选服务商处理，可能产生 API 费用。\n"
+    "不能承诺除本人外任何人绝不取得密钥：设备被入侵、其他有权限程序及服务商仍有风险。"
+    "这是功能信息告知，不是法律认证或绝对安全承诺。\n"
+    "密钥不回显；留空保留。更换服务商或地址会清除旧密钥，需重新填写。"
+    "删除本地密钥不等于在服务商处吊销，也不能撤回已发出的请求；如需吊销请到服务商管理页操作。"
+)
+API_ACK = "我已阅读并了解 API 接入与隐私声明"
+
+
+class ApiConfigurationError(ValueError):
+    """Only fixed, non-sensitive messages may be shown in the settings UI."""
+
+
+def valid_base_url(value):
+    try:
+        uri = urlsplit(value)
+        return (uri.scheme == "https" and bool(uri.hostname) and uri.port != 0
+                and not uri.username and not uri.password and "@" not in uri.netloc
+                and not uri.query and not uri.fragment and "?" not in value and "#" not in value
+                and not any(c.isspace() or ord(c) < 32 for c in value))
+    except ValueError:
+        return False
+
+
+def _destination(data, env):
+    if env == JEV_ENV:
+        return [data.get("jev_provider") or _DEFAULT_JEV, ""]
+    provider = data.get("draft_provider") or _DEFAULT_DRAFT
+    return [provider, str(data.get("draft_base_url") or "").strip() if provider in CUSTOM else ""]
+
+
+def key_for_destination(kind, provider, base=""):
+    """Never reuse a saved credential in an unsaved destination (including model listing)."""
+    env = JEV_ENV if kind == "jev" else LLM_ENV
+    data = _config()
+    requested = [provider, base.strip() if env == LLM_ENV and provider in CUSTOM else ""]
+    return _get_key(env) if requested == _destination(data, env) else ""
 
 
 def _config():
@@ -101,8 +145,26 @@ def debug_view() -> bool:
     """调试视图：另开一个窗口实时画识别框。默认关，开了子进程才往队列里送帧。"""
     return bool(_read("debug_view", False))
 
-def _read_env(env_name: str) -> str:
+def _read_env(env_name: str, *, managed=False) -> str:
     """进程环境优先；没有就读注册表并带进进程环境，之后 core/ 里按 os.environ 读就有了。"""
+    if managed:
+        try:
+            import winreg
+        except ImportError:
+            if sys.platform == "win32":
+                return ""
+        else:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+                    v = str(winreg.QueryValueEx(k, env_name)[0]).strip()
+            except OSError:
+                v = ""
+            # HKCU is authoritative for managed keys; an IDE's old snapshot is not.
+            if v:
+                os.environ[env_name] = v
+            else:
+                os.environ.pop(env_name, None)
+            return v
     v = os.environ.get(env_name, "").strip()
     if not v:
         try:
@@ -117,19 +179,57 @@ def _read_env(env_name: str) -> str:
     return v
 
 def _get_key(env_name: str) -> str:
-    """两把 key 之一。新名字空着就退回老版本按来源存的变量（下次保存会抄进新名字）。"""
+    """Deletion tombstones also block inherited stale environments and legacy fallback."""
+    data = _config()
+    state = data.get("api_key_state", {}).get(env_name)
+    if state is not None:
+        if state.get("blocked") or state.get("destination") != _destination(data, env_name):
+            return ""
+        return _read_env(env_name, managed=True)  # Never fall back to a legacy key.
     return _read_env(env_name) or _read_env(LEGACY[env_name])
 
 def _set_key(env_name: str, value: str) -> None:
     """只写进程环境 + HKCU\\Environment，不写任何文件。"""
-    os.environ[env_name] = value
     try:
         import winreg
 
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
             winreg.SetValueEx(k, env_name, 0, winreg.REG_SZ, value)
-    except Exception:
-        pass  # 非 Windows（本机 Mac 开发）走不到，忽略
+    except ImportError:
+        if sys.platform == "win32":
+            raise OSError("无法访问用户环境变量") from None
+    except OSError:
+        raise OSError("无法保存用户环境变量") from None
+    os.environ[env_name] = value
+
+
+def _delete_key(env_name):
+    """Remove both names from this process and HKCU. Never silently report success."""
+    names = (env_name, LEGACY[env_name])
+    for name in names:
+        os.environ.pop(name, None)
+    try:
+        import winreg
+    except ImportError:
+        if sys.platform == "win32":
+            raise OSError("无法访问用户环境变量") from None
+        return
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as key:
+            failed = False
+            for name in names:
+                try:
+                    winreg.DeleteValue(key, name)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    failed = True
+            if failed:
+                raise OSError()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        raise OSError("本地密钥删除未完成；已禁止复用，请检查注册表权限后重试") from None
 
 
 def _notify_env() -> None:
@@ -197,8 +297,8 @@ class AnalysisSettings:
     draft_provider: str
     draft_model: str
     draft_base_url: str
-    jev_key: str
-    llm_key: str
+    jev_key: str = field(repr=False)
+    llm_key: str = field(repr=False)
     judge_backend: str = "llm"
     condition: str = "normal"
 
@@ -228,9 +328,11 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
          style_text: str | None = None, thinking_on: bool | None = None,
          check_update_on: bool | None = None, debug_view_on: bool | None = None,
          preference_title: str = "", goal_text: str | None = None,
-         judge_backend_text: str | None = None) -> None:
+         judge_backend_text: str | None = None, api_consent: bool = False,
+         delete_jev_key: bool = False, delete_llm_key: bool = False) -> None:
     """None 保留当前值。密钥只写进程环境和 HKCU\\Environment。"""
     data = _config()
+    before = dict(data)
     for name, value in (
         ("context", None if context_n is None else _context(context_n)),
         ("judge_backend", judge_backend_text),
@@ -241,6 +343,35 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
     ):
         if value is not None:
             data[name] = value.strip() if isinstance(value, str) else value
+    # Compare effective defaults so saving ordinary settings on an existing installation
+    # does not require API consent or read/migrate any credentials.
+    def api_values(d):
+        j, p = _destination(d, JEV_ENV)[0], _destination(d, LLM_ENV)[0]
+        return (d.get("judge_backend") or "llm", j,
+                d.get("jev_model") or JEV_PROVIDERS.get(j, JEV_PROVIDERS[_DEFAULT_JEV]).default,
+                p, d.get("draft_model") or DRAFT_PROVIDERS.get(p, DRAFT_PROVIDERS[_DEFAULT_DRAFT]).default,
+                _destination(d, LLM_ENV)[1])
+
+    typed_keys = ((JEV_ENV, (jev_key_text or "").strip(), delete_jev_key),
+                  (LLM_ENV, (llm_key_text or "").strip(), delete_llm_key))
+    changed = api_values(data) != api_values(before)
+    if (changed or any(key and not delete for _, key, delete in typed_keys)) and not api_consent:
+        raise ApiConfigurationError("请先勾选已阅读并了解 API 接入与隐私声明；新的 API 配置尚未保存。")
+    if changed:
+        if data.get("judge_backend", "llm") not in ("llm", "jev") or api_values(data)[1] not in JEV_PROVIDERS or api_values(data)[3] not in DRAFT_PROVIDERS:
+            raise ApiConfigurationError("请选择有效服务商和判断后端。")
+        if api_values(data)[3] in CUSTOM and not valid_base_url(_destination(data, LLM_ENV)[1]):
+            raise ApiConfigurationError("地址须为 HTTPS Base URL，不能包含账号、密码、查询参数或片段。")
+        if not api_values(data)[4] or (api_values(data)[0] == "jev" and not api_values(data)[2]):
+            raise ApiConfigurationError("请填写模型 ID。")
+    if any(len(key) > 2048 or "\n" in key or "\r" in key for _, key, _ in typed_keys):
+        raise ApiConfigurationError("密钥格式无效；请勿包含换行或超过 2048 字符。")
+    operations = [(env, key, delete) for env, key, delete in typed_keys
+                  if key or delete or _destination(before, env) != _destination(data, env)]
+    if operations:
+        data["api_key_state"] = dict(data.get("api_key_state", {}))
+        for env, _, _ in operations:
+            data["api_key_state"][env] = {"blocked": True}
     values = data
     if preference_title:
         key = sha256(preference_title.encode("utf-8")).hexdigest()
@@ -253,7 +384,23 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
     for name, value in (("relationship", relationship_text), ("style", style_text), ("goal", goal_text)):
         if value is not None:
             values[name] = value.strip()
-    # 原子替换，保存失败时保留旧设置；密钥始终在文件操作完成之后保存。
+    # Persist fail-closed tombstones BEFORE changing destinations/credentials. If registry
+    # or the final file write fails, the key remains blocked, including after restart.
+    _write_config(data)
+    if operations:
+        try:
+            for env, key, delete in operations:
+                _delete_key(env)
+                if key and not delete:
+                    _set_key(env, key)
+                    data["api_key_state"][env] = {"destination": _destination(data, env)}
+            _write_config(data)
+        finally:
+            _notify_env()
+
+
+def _write_config(data):
+    """Atomic non-secret preferences only; never serialize a credential."""
     from tempfile import NamedTemporaryFile
 
     path = None
@@ -267,13 +414,3 @@ def save(relationship_text: str | None = None, context_n: int | None = None, *,
     finally:
         if path is not None:
             os.unlink(path)
-    wrote_key = False
-    for env, typed in ((JEV_ENV, jev_key_text), (LLM_ENV, llm_key_text)):
-        if env == JEV_ENV and data.get("judge_backend") != "jev" and not typed:
-            continue
-        value = typed or ("" if _read_env(env) else _get_key(env))
-        if value:
-            _set_key(env, value)
-            wrote_key = True
-    if wrote_key:
-        _notify_env()

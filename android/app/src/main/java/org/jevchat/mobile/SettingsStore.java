@@ -5,7 +5,6 @@ import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
-import java.net.URI;
 import java.security.KeyStore;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -21,11 +20,7 @@ public final class SettingsStore {
     public String model() { return prefs.getString("model", "gpt-6-astra"); }
     public boolean hasKey() { return prefs.contains("ciphertext"); }
     public static boolean validEndpoint(String endpoint) {
-        try {
-            URI uri = new URI(endpoint);
-            return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null
-                    && uri.getUserInfo() == null && uri.getFragment() == null && uri.getQuery() == null;
-        } catch (Exception e) { return false; }
+        return ApiConfiguration.validEndpoint(endpoint);
     }
     private SecretKey secret() throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore"); ks.load(null);
@@ -43,9 +38,10 @@ public final class SettingsStore {
         cipher.init(Cipher.DECRYPT_MODE, secret(), new GCMParameterSpec(128, Base64.decode(prefs.getString("iv", ""), Base64.NO_WRAP)));
         return new String(cipher.doFinal(Base64.decode(prefs.getString("ciphertext", ""), Base64.NO_WRAP)), java.nio.charset.StandardCharsets.UTF_8);
     }
-    public void save(String endpoint, String model, String newKey, boolean delete) throws Exception {
-        if (!validEndpoint(endpoint) || model.trim().isEmpty() || model.length() > 150 || newKey.contains("\n") || newKey.contains("\r"))
-            throw new IllegalArgumentException("配置无效");
+    public synchronized void save(String endpoint, String model, String newKey, boolean delete, boolean consent) throws Exception {
+        endpoint = endpoint.trim(); model = model.trim();
+        ApiConfiguration.validate(endpoint(), model(), endpoint, model, newKey, delete, consent);
+        newKey = newKey.trim();
         SharedPreferences.Editor e = prefs.edit().putString("endpoint", endpoint).putString("model", model.trim());
         // Changing destination must never silently reuse credentials for a different host.
         if (delete || !endpoint.equals(endpoint())) e.remove("ciphertext").remove("iv");

@@ -354,6 +354,9 @@ class Overlay:
         self.updated.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         heading.addWidget(self.updated)
         body.addLayout(heading)
+        self.apiButton = PrimaryPushButton("API 接入 · 服务商 / 模型 / 密钥")
+        self.apiButton.clicked.connect(self.open_settings)
+        body.addWidget(self.apiButton)
         chat_row = QHBoxLayout()
         chat_row.setSpacing(8)
         prefix = _tlabel("当前会话", 12, _MUTED)
@@ -438,7 +441,7 @@ class Overlay:
         self.emptyHint = _tlabel("保持聊天窗口打开。\n收到新消息后，回复建议会出现在这里。", 13, _MUTED)
         self.emptyHint.setAlignment(Qt.AlignCenter)
         empty_box.addWidget(self.emptyHint)
-        self.setupButton = bind(PrimaryPushButton(""), "前往设置")
+        self.setupButton = bind(PrimaryPushButton(""), "API 接入")
         self.setupButton.clicked.connect(self.open_settings)
         self.setupButton.setVisible(not settings.has_key())
         empty_box.addWidget(self.setupButton, 0, Qt.AlignHCenter)
@@ -756,7 +759,11 @@ class Overlay:
         box = QVBoxLayout(models)
         box.setContentsMargins(16, 16, 16, 18)
         box.setSpacing(12)
-        box.addWidget(_tlabel("模型", 16, "#304c3c", True))
+        box.addWidget(_label(settings.API_PRIVACY_TITLE, 19, "#304c3c", True))
+        # Not a compact-mode hint: this disclosure must remain visible at every width.
+        box.addWidget(_label(settings.API_PRIVACY, 13))
+        self.apiConsent = CheckBox(settings.API_ACK)
+        box.addWidget(self.apiConsent)
         self._fetched = _Fetched()
         self._fetched.done.connect(self._models_fetched)
         box.addWidget(_label("判断后端", 13))
@@ -785,7 +792,7 @@ class Overlay:
             lambda: T("关：秒回，够用。开：模型先想再写，更斟酌但慢好几倍、贵一些。只有 {providers} 认这个开关。")
             .format(providers=" / ".join(providers.THINKING))
         ))
-        body.addWidget(models)
+        body.insertWidget(2, models)  # API entry opens directly on the disclosure and fields.
         self.settingsFeedback = _label("", 13, _GREEN)
         self.settingsFeedback.hide()
         body.addWidget(self.settingsFeedback)
@@ -811,9 +818,7 @@ class Overlay:
     def _model_group(self, box, title, kind, table):
         """一组「来源 / 密钥 / 模型」控件，判断和起草各一份。table 是 core/providers.py 里那张表。"""
         group = SimpleNamespace(kind=kind, table=table, ids=list(table),
-                                keyTitle="判断" if kind == "jev" else "起草",
-                                stored_key=lambda k=kind: (settings.jev_key() if k == "jev"
-                                                           else settings.llm_key()))
+                                keyTitle="判断" if kind == "jev" else "起草")
         heading = QHBoxLayout()
         heading.addWidget(_tlabel(title, 14, "#304c3c", True), 1)
         group.keyState = _label("", 12, _GREEN)
@@ -836,13 +841,19 @@ class Overlay:
             bind(self.baseEdit, "自定义来源 Base URL", "setAccessibleName")
             self.baseLabel.setBuddy(self.baseEdit)
             box.addWidget(self.baseEdit)
+            self.baseEdit.textChanged.connect(lambda _: self.draft.keyEdit.clear())
         key_label = _tlabel("密钥", 13)
         box.addWidget(key_label)
-        group.keyEdit = PasswordLineEdit()
+        group.keyEdit = LineEdit()
+        group.keyEdit.setEchoMode(LineEdit.EchoMode.Password)  # No reveal button or stored values.
+        group.keyEdit.setMaxLength(2048)
         bind(group.keyEdit, lambda: f"{T(title)} · {T('密钥')}", "setAccessibleName")
         key_label.setBuddy(group.keyEdit)
         group.keyEdit.returnPressed.connect(self._save)
         box.addWidget(group.keyEdit)
+        group.deleteKey = CheckBox("删除本地" + group.keyTitle + "密钥（保存时执行）")
+        group.deleteKey.toggled.connect(lambda checked: group.keyEdit.clear() if checked else None)
+        box.addWidget(group.deleteKey)
         box.addWidget(self._hint(
             "OpenRouter 的 key 或 TypeSafe 的 key，看上面选的来源。" if kind == "jev"
             else "上面选哪家就填哪家的 key；换来源重填一次，只存这一把。"))
@@ -872,12 +883,17 @@ class Overlay:
     def _provider_changed(self, group):
         """换来源：模型框回到这家该有的值（存的就是这家才用存的，否则用它的默认），状态清掉。"""
         provider = self._provider_of(group)
+        group.keyEdit.clear()  # A typed credential also belongs to the previously selected address.
         saved = settings.jev_provider() if group.kind == "jev" else settings.draft_provider()
         stored = settings.jev_model() if group.kind == "jev" else settings.draft_model()
         group.modelBox.clear()
         group.modelBox.setText(stored if provider == saved else group.table[provider].default)
         bind(group.status, "", "setText")
         self._sync_model_fields()
+
+    def _stored_key_for(self, group):
+        return settings.key_for_destination(group.kind, self._provider_of(group),
+                                            self.baseEdit.text().strip() if group.kind == "draft" else "")
 
     def _sync_model_fields(self):
         """两组共用：密钥已配置/未配置、占位文案、自定义 Base URL 行的显隐，
@@ -886,7 +902,7 @@ class Overlay:
         for group in (self.jev, self.draft):
             provider = self._provider_of(group)
             name = group.table[provider].name
-            configured = bool(group.stored_key()) if group.kind != "jev" or self.judgeBackend.currentIndex() == 1 else False
+            configured = bool(self._stored_key_for(group)) if group.kind != "jev" or self.judgeBackend.currentIndex() == 1 else False
             bind(group.keyState, "已配置" if configured else "未配置")
             bind(group.keyEdit, "已配置，留空保留" if configured else
                  lambda name=name: T("输入 {name} API 密钥").format(name=name), "setPlaceholderText")
@@ -897,6 +913,7 @@ class Overlay:
                 enabled = self.judgeBackend.currentIndex() == 1
                 for widget in (group.providerBox, group.keyEdit, group.modelBox, group.fetchButton):
                     widget.setEnabled(enabled and not self._research_active)
+            group.deleteKey.setEnabled(not self._research_active)  # Can delete an inactive Jev key too.
         custom = self._provider_of(self.draft) in providers.CUSTOM
         self.baseLabel.setVisible(custom)
         self.baseEdit.setVisible(custom)
@@ -905,15 +922,21 @@ class Overlay:
         """「获取模型」：拿填的 key（没填就拿存的）去问接口，网络调用丢后台线程。"""
         if self._research_active:
             return  # A 不允许从设置页发起模型调用，B/C 的配置也已冻结。
+        if not self.apiConsent.isChecked():
+            bind(group.status, "请先勾选已阅读并了解声明；获取模型也会发送密钥。", "setText")
+            return
+        if group.deleteKey.isChecked():
+            bind(group.status, "已选择删除密钥，请先保存；不会发送密钥。", "setText")
+            return
         provider = self._provider_of(group)
         custom = group.kind == "draft" and provider in providers.CUSTOM
         base = self.baseEdit.text().strip() if custom else None
-        key = group.keyEdit.text().strip() or group.stored_key()
+        key = group.keyEdit.text().strip() or self._stored_key_for(group)
         if not key:
             bind(group.status, "先填密钥", "setText")
             return
-        if custom and not base:
-            bind(group.status, "先填 Base URL", "setText")
+        if custom and not settings.valid_base_url(base):
+            bind(group.status, "请填写无账号、查询参数或片段的 HTTPS Base URL", "setText")
             return
         bind(group.status, "获取中…", "setText")
         group.fetchButton.setEnabled(False)
@@ -930,9 +953,10 @@ class Overlay:
                 models = llm.list_models(spec.protocol, base or spec.base, key, headers=spec.headers)
                 if spec.keep:  # 目录里混了别的协议时，只留这条路打得通的
                     models = [m for m in models if spec.keep(m)]
+            models = [m for m in models if key not in m]
             reason = "" if models else "这个来源没返回任何模型"
-        except Exception as exc:  # 线程里漏异常会静默吞掉，按钮就永远停在禁用态
-            models, reason = [], str(exc)[:120]
+        except Exception:  # Unsaved keys are not in environment-based redaction lists.
+            models, reason = [], "获取失败，请检查密钥、网络或地址（不显示服务原文）。"
         self._fetched.done.emit(group, models, reason)
 
     def _models_fetched(self, group, models, reason):
@@ -957,6 +981,7 @@ class Overlay:
         group.providerBox.setCurrentIndex(group.ids.index(provider))
         group.providerBox.blockSignals(False)
         group.keyEdit.clear()
+        group.deleteKey.setChecked(False)
         group.modelBox.clear()
         group.modelBox.setText(model)
         bind(group.status, "", "setText")
@@ -975,6 +1000,7 @@ class Overlay:
         self.goalEdit.setText(goal)
 
     def _load_settings(self):
+        self.apiConsent.setChecked(False)
         self._load_preferences()
         self.contextBox.setValue(settings.context())
         self.judgeBackend.setCurrentIndex(1 if settings.judge_backend() == "jev" else 0)
@@ -1001,23 +1027,7 @@ class Overlay:
             self._settings_feedback("请填写关系背景，或选择一个已有选项。", error=True)
             self.relEdit.setFocus()
             return
-        if draft_provider in providers.CUSTOM and not base:
-            self._settings_feedback("自定义来源要填 Base URL。", error=True)
-            self.baseEdit.setFocus()
-            return
-        for group, provider in ((self.jev, jev_provider), (self.draft, draft_provider)):
-            if group.kind == "jev" and self.judgeBackend.currentIndex() == 0:
-                continue
-            name = group.table[provider].name
-            if not group.keyEdit.text().strip() and not group.stored_key():
-                self._settings_feedback(lambda group=group:
-                                        T("请先填写 {name} 的 API 密钥。").format(name=T(group.keyTitle)), error=True)
-                group.keyEdit.setFocus()
-                return
-            if not group.modelBox.text().strip():
-                self._settings_feedback(lambda: T("{name} 请先获取并选择一个模型。").format(name=name), error=True)
-                group.modelBox.setFocus()
-                return
+        deleting = self.jev.deleteKey.isChecked() or self.draft.deleteKey.isChecked()
         try:
             settings.save(relationship, self.contextBox.value(),
                           judge_backend_text="jev" if self.judgeBackend.currentIndex() == 1 else "llm",
@@ -1033,19 +1043,29 @@ class Overlay:
                           goal_text=self.goalEdit.text().strip(),
                           preference_title=self._preference_title(),
                           thinking_on=self.thinkingSwitch.isChecked(),
-                          check_update_on=self.updateSwitch.isChecked())
+                          check_update_on=self.updateSwitch.isChecked(),
+                          api_consent=self.apiConsent.isChecked(),
+                          delete_jev_key=self.jev.deleteKey.isChecked(),
+                          delete_llm_key=self.draft.deleteKey.isChecked())
+        except settings.ApiConfigurationError as exc:
+            self._settings_feedback(str(exc), error=True)
+            return
         except Exception:
-            self._settings_feedback("保存失败，请检查配置文件是否可写后重试。", error=True)
+            if self.on_settings_saved:
+                self.on_settings_saved()  # Partial failure may have blocked/deleted credentials.
+            self._settings_feedback("保存未完成，请检查配置文件及用户注册表权限后重试；密钥可能已禁用，不能视为删除成功。", error=True)
             return
         if self.on_settings_saved:
             self.on_settings_saved()
         self._load_settings()
         self._render_targets()  # 开关刚改过，回到首页时这一行该显该藏得重算一次
-        self._settings_feedback("设置已保存，将用于下一次回复。")
-        self.setupButton.hide()
+        self._settings_feedback("设置已保存。" + ("本地密钥已删除；不等于服务商吊销，也不能撤回已发请求。" if deleting
+                                                 else "更换服务商或地址不会复用旧密钥；将用于下一次回复。"))
+        self.setupButton.setVisible(not settings.has_key())
         if not self.cands and not self._busy:
             self._empty_text()
-            self.set_status("设置已就绪，等待新消息", "idle")
+            self.set_status("设置已就绪，等待新消息" if settings.has_key() else "需要配置模型密钥",
+                            "idle" if settings.has_key() else "warning")
 
     def _debug_toggled(self, on):
         """调试视图独立于「保存设置」：拨一下就开窗/收窗，顺手落盘，重启还在。"""
@@ -1079,12 +1099,13 @@ class Overlay:
             self._load_settings()
         self.pages.setCurrentWidget(self.settingsPage)
         self.settingsButton.setEnabled(False)
-        self.relationshipBox.setFocus()
+        self.apiConsent.setFocus()
         self.settingsPage.verticalScrollBar().setValue(0)
 
     def _back_home(self):
         self.jev.keyEdit.clear()
         self.draft.keyEdit.clear()
+        self.apiConsent.setChecked(False)
         self.pages.setCurrentWidget(self.home)
         self.settingsButton.setEnabled(True)
 

@@ -60,9 +60,8 @@ def _fail(exc: Exception, what: str) -> NoReturn:
     status = _status_of(exc)
     hint = {401: "密钥被拒", 403: "没有权限", 404: "模型或地址不对", 422: "请求被拒",
             429: "被限流", 529: "服务过载"}.get(status, "")
-    detail = redact_secrets(str(exc)).strip()[:300]
     head = f"{what} HTTP {status}" if status else f"{what}失败"
-    raise JevError(f"{head}: {hint or detail or type(exc).__name__}", status) from None
+    raise JevError(f"{head}: {hint or '请检查网络和服务配置（未显示服务原文）'}", status) from None
 
 
 def _api_key(env: str = JEV_ENV) -> str:
@@ -159,7 +158,7 @@ def _ask_openrouter(state: dict, questions: dict, key: str, model: str, timeout:
                 return json.loads(raw)
         except urllib.error.HTTPError as exc:
             last_status = exc.code
-            last_body = _error_body(exc)
+            last_body = "服务响应正文已隐藏"
             if last_status in (429, 529) and attempt < retries:
                 time.sleep(2**attempt)
                 continue
@@ -176,7 +175,7 @@ def _ask_openrouter(state: dict, questions: dict, key: str, model: str, timeout:
                 continue
             raise JevError(f"Jev request timed out after {timeout}s") from exc
         except urllib.error.URLError as exc:
-            reason = redact_secrets(getattr(exc, "reason", exc))
+            reason = "请检查网络和服务配置（未显示异常原文）"
             if attempt < retries:
                 time.sleep(2**attempt)
                 continue
@@ -196,13 +195,13 @@ def _check_openrouter_key(key: str, timeout: float) -> None:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             resp.read()
     except urllib.error.HTTPError as exc:
-        hint = {401: "密钥被拒", 403: "没有权限"}.get(exc.code, _error_body(exc)[:200])
+        hint = {401: "密钥被拒", 403: "没有权限"}.get(exc.code, "服务响应正文已隐藏")
         raise JevError(f"取模型列表 HTTP {exc.code}: {hint}") from None
     except (TimeoutError, socket.timeout):
         raise JevError(f"取模型列表请求超时（{timeout}s）") from None
     except urllib.error.URLError as exc:
         raise JevError(
-            f"取模型列表失败: {redact_secrets(getattr(exc, 'reason', exc))}") from None
+            "取模型列表失败：请检查网络和服务配置（未显示异常原文）") from None
 
 
 def list_models(provider: str, key: str, timeout: float = 10) -> list[str]:
@@ -341,7 +340,7 @@ if __name__ == "__main__":
         except JevError as e:
             assert e.status is None and "密钥被拒" in str(e) and "or-key" not in str(e)
 
-    # 401/403 以外的状态码要把响应体带出来（别提前 read 把流吃空）
+    # 401/403 以外也不显示服务正文，未保存或已轮换的 key 不在环境脱敏表内。
     def _fake_key_429(req, timeout=None):
         raise urllib.error.HTTPError(OPENROUTER_KEY_URL, 429, "Too Many", {},
                                      io.BytesIO(b'{"error":{"message":"rate limited"}}'))
@@ -351,7 +350,7 @@ if __name__ == "__main__":
             list_models("openrouter", "or-key")
             raise SystemExit("应当抛错")
         except JevError as e:
-            assert "HTTP 429" in str(e) and "rate limited" in str(e)
+            assert "HTTP 429" in str(e) and "rate limited" not in str(e)
 
     assert redact_secrets("key=ts-key or-key") == "key=[REDACTED] [REDACTED]"
     print("jev_client ok")

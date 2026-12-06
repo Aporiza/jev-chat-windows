@@ -99,7 +99,7 @@ public class SmokeTest {
             Session s = session(); s.stop(); s.research.stop(s.now()); s.changeCondition("C");
             s.previewWanted = false; s.left = 0; s.top = 12; s.right = 100; s.bottom = 82;
         });
-        new SettingsStore(context).save(SettingsStore.DEFAULT_ENDPOINT, "gpt-6-astra", "", true);
+        new SettingsStore(context).save(SettingsStore.DEFAULT_ENDPOINT, "gpt-6-astra", "", true, true);
         shell("cmd appops set " + context.getPackageName() + " SYSTEM_ALERT_WINDOW deny");
         shell("pm revoke " + context.getPackageName() + " android.permission.POST_NOTIFICATIONS");
         UiDevice.getInstance(instrumentation).setOrientationNatural();
@@ -107,7 +107,7 @@ public class SmokeTest {
     @After public void cleanup() throws Exception {
         diagnostics("before-cleanup");
         main(() -> session().stop());
-        new SettingsStore(context).save(SettingsStore.DEFAULT_ENDPOINT, "gpt-6-astra", "", true);
+        new SettingsStore(context).save(SettingsStore.DEFAULT_ENDPOINT, "gpt-6-astra", "", true, true);
         UiDevice.getInstance(instrumentation).unfreezeRotation();
     }
     private View find(View root, String label) {
@@ -128,18 +128,18 @@ public class SmokeTest {
                 session().generate(false);
                 assertTrue(session().status.contains("未配置运行时密钥"));
                 assertFalse(session().gate.busy());
-                assertNotNull(find(activity.getWindow().getDecorView(), "设置 · HTTPS 接口 / 模型 / 密钥"));
+                assertNotNull(find(activity.getWindow().getDecorView(), "API 接入 · 服务商 / 模型 / 密钥"));
             });
         }
     }
     @Test public void settingsSaveEncryptsFakeKeyAndDestinationChangeClearsIt() throws Exception {
         SettingsStore settings = new SettingsStore(context);
-        settings.save("https://example.invalid/v1/chat/completions", "synthetic-only", "synthetic-not-a-real-api-key", false);
+        settings.save("https://example.invalid/v1/chat/completions", "synthetic-only", "synthetic-not-a-real-api-key", false, true);
         assertEquals("synthetic-only", new SettingsStore(context).model());
         assertEquals("synthetic-not-a-real-api-key", settings.key());
         String encrypted = context.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("ciphertext", "");
         assertFalse(encrypted.contains("synthetic-not-a-real-api-key"));
-        settings.save(SettingsStore.DEFAULT_ENDPOINT, "synthetic-only", "", false);
+        settings.save(SettingsStore.DEFAULT_ENDPOINT, "synthetic-only", "", false, true);
         assertFalse(settings.hasKey());
         assertFalse(SettingsStore.validEndpoint("http://example.invalid"));
         assertFalse(SettingsStore.validEndpoint("https://key@example.invalid"));
@@ -147,11 +147,15 @@ public class SmokeTest {
     @Test public void settingsButtonSavesWithoutAnyKey() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             try {
-                onView(withText("设置 · HTTPS 接口 / 模型 / 密钥")).perform(scrollTo(), click());
+                onView(withText("API 接入 · 服务商 / 模型 / 密钥")).perform(scrollTo(), click());
+                onView(withText(ApiConfiguration.TITLE)).inRoot(isDialog()).check(matches(withText(ApiConfiguration.TITLE)));
                 onView(withContentDescription("模型 ID")).inRoot(isDialog())
                         .perform(scrollTo(), replaceText("synthetic-settings-test"), closeSoftKeyboard())
                         .check(matches(withText("synthetic-settings-test")));
                 diagnostics("settings-input-verified");
+                onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click());
+                assertEquals("gpt-6-astra", new SettingsStore(context).model());
+                onView(withText(ApiConfiguration.ACK)).inRoot(isDialog()).perform(scrollTo(), click());
                 onView(withId(android.R.id.button1)).inRoot(isDialog())
                         .check(matches(withText("保存设置"))).perform(click());
                 waitFor(() -> "synthetic-settings-test".equals(session().settings.model())
@@ -159,7 +163,7 @@ public class SmokeTest {
                 assertEquals("synthetic-settings-test", new SettingsStore(context).model());
                 assertFalse(new SettingsStore(context).hasKey());
                 // Reopen via the actual button: persistence must also populate the real field.
-                onView(withText("设置 · HTTPS 接口 / 模型 / 密钥")).perform(scrollTo(), click());
+                onView(withText("API 接入 · 服务商 / 模型 / 密钥")).perform(scrollTo(), click());
                 onView(withContentDescription("模型 ID")).inRoot(isDialog())
                         .check(matches(withText("synthetic-settings-test")));
                 onView(withId(android.R.id.button2)).inRoot(isDialog()).perform(click());
@@ -184,8 +188,81 @@ public class SmokeTest {
             });
         }
     }
+    private static final String API_ENTRY = "API 接入 · 服务商 / 模型 / 密钥";
+    private static final String KEY_FIELD = "新的运行时 API key（留空保留；不显示旧值）";
+    private void openApi() {
+        onView(withText(API_ENTRY)).perform(scrollTo(), click());
+    }
+    private void saveApi() {
+        onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click());
+    }
+    @Test public void apiUiSyntheticKeyConsentBlankRetentionAndDeletion() throws Exception {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            openApi();
+            onView(withText(ApiConfiguration.PRIVACY)).inRoot(isDialog()).check(matches(withText(ApiConfiguration.PRIVACY)));
+            onView(withContentDescription(KEY_FIELD)).inRoot(isDialog())
+                    .perform(scrollTo(), replaceText("synthetic-ui-only-key"), closeSoftKeyboard());
+            saveApi();
+            assertFalse(new SettingsStore(context).hasKey());
+            onView(withText(ApiConfiguration.ACK)).inRoot(isDialog()).perform(scrollTo(), click());
+            saveApi();
+            assertEquals("synthetic-ui-only-key", new SettingsStore(context).key());
+            openApi();
+            onView(withContentDescription(KEY_FIELD)).inRoot(isDialog()).check(matches(withText("")));
+            onView(withText(ApiConfiguration.ACK)).inRoot(isDialog())
+                    .check(matches(org.hamcrest.Matchers.not(androidx.test.espresso.matcher.ViewMatchers.isChecked())));
+            saveApi(); // No API change: blank keeps the old key without demanding fresh consent.
+            assertEquals("synthetic-ui-only-key", new SettingsStore(context).key());
+            openApi();
+            onView(withText("删除本地密钥（不等于服务商吊销）")).inRoot(isDialog()).perform(scrollTo(), click());
+            saveApi(); // Deletion alone does not require consent to send anything.
+            assertFalse(new SettingsStore(context).hasKey());
+            assertFalse(context.getSharedPreferences("settings", Context.MODE_PRIVATE).contains("iv"));
+            assertFalse(context.getSharedPreferences("settings", Context.MODE_PRIVATE).contains("ciphertext"));
+            assertTrue(session().status.contains("不等于服务商吊销"));
+            assertFalse(session().research.export().contains("synthetic-ui-only-key"));
+        }
+    }
+    @Test public void apiUiDestinationChangeClearsTypedAndSavedKey() throws Exception {
+        new SettingsStore(context).save(SettingsStore.DEFAULT_ENDPOINT, "gpt-6-astra", "synthetic-old", false, true);
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            openApi();
+            onView(withContentDescription(KEY_FIELD)).inRoot(isDialog())
+                    .perform(scrollTo(), replaceText("synthetic-typed-for-old"), closeSoftKeyboard());
+            onView(withContentDescription("服务商 HTTPS 地址（完整 endpoint）")).inRoot(isDialog())
+                    .perform(scrollTo(), replaceText("https://example.invalid/new/chat/completions"), closeSoftKeyboard());
+            onView(withContentDescription(KEY_FIELD)).inRoot(isDialog()).check(matches(withText("")));
+            saveApi(); // Rejected before any storage change.
+            assertEquals(SettingsStore.DEFAULT_ENDPOINT, new SettingsStore(context).endpoint());
+            assertEquals("synthetic-old", new SettingsStore(context).key());
+            onView(withText(ApiConfiguration.ACK)).inRoot(isDialog()).perform(scrollTo(), click());
+            saveApi();
+            assertEquals("https://example.invalid/new/chat/completions", new SettingsStore(context).endpoint());
+            assertFalse(new SettingsStore(context).hasKey());
+            assertFalse(session().automatic);
+            assertFalse(session().gate.busy());
+        }
+    }
+    @Test public void apiUiCancelDoesNotPersistSyntheticKeyAndStoreEnforcesConsent() throws Exception {
+        SettingsStore store = new SettingsStore(context);
+        try {
+            store.save(SettingsStore.DEFAULT_ENDPOINT, "synthetic-changed", "synthetic-key", false, false);
+            fail("store must enforce consent too");
+        } catch (IllegalArgumentException expected) { }
+        assertFalse(store.hasKey()); assertEquals("gpt-6-astra", store.model());
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            openApi();
+            onView(withContentDescription(KEY_FIELD)).inRoot(isDialog())
+                    .perform(scrollTo(), replaceText("synthetic-cancelled"), closeSoftKeyboard());
+            onView(withId(android.R.id.button2)).inRoot(isDialog()).perform(click());
+            assertFalse(store.hasKey());
+            openApi();
+            onView(withContentDescription(KEY_FIELD)).inRoot(isDialog()).check(matches(withText("")));
+            onView(withId(android.R.id.button2)).inRoot(isDialog()).perform(click());
+        }
+    }
     @Test public void manualConditionBlocksModelEvenWithFakeConfiguredKey() throws Exception {
-        new SettingsStore(context).save("https://example.invalid/v1/chat/completions", "synthetic", "fake-offline-key", false);
+        new SettingsStore(context).save("https://example.invalid/v1/chat/completions", "synthetic", "fake-offline-key", false, true);
         main(() -> {
             Session s = session(); s.changeCondition("A"); s.edit("Synthetic 你好"); s.generate(false);
             assertFalse(s.gate.busy()); assertTrue(s.status.contains("禁止模型请求"));

@@ -42,12 +42,14 @@ public final class ModelClient {
             Reply reply = null;
             String error = "网络或服务失败；请检查设置后手动重试（未显示服务原文）";
             try {
-                String endpoint = settings.endpoint();
+                String endpoint, key, model;
+                synchronized (settings) {
+                    endpoint = settings.endpoint(); key = settings.key(); model = settings.model();
+                }
                 if (!SettingsStore.validEndpoint(endpoint) || job.cancelled) throw new IllegalArgumentException();
-                String key = settings.key();
                 if (key.isEmpty()) throw new IllegalArgumentException();
                 Map<String, Object> payload = new LinkedHashMap<>();
-                payload.put("model", settings.model());
+                payload.put("model", model);
                 payload.put("messages", Arrays.asList(message("system", Reply.SYSTEM),
                         message("user", StrictJson.write(messageData(input, goal, tone)))));
                 payload.put("response_format", java.util.Collections.singletonMap("type", "json_object"));
