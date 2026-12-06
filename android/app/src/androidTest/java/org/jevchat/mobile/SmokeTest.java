@@ -53,16 +53,18 @@ public class SmokeTest {
     private final Context context = instrumentation.getTargetContext();
     private Session session() { return ((JevApp) context.getApplicationContext()).session; }
     private void main(Runnable action) { instrumentation.runOnMainSync(action); }
+    /** Main-thread snapshot only; no text, credentials or blocking UI hierarchy dump. */
+    private String captureState() {
+        Session s = session();
+        return "capturing=" + s.capturing + " paused=" + s.paused + " uiVisible=" + s.uiVisible
+                + " revalidating=" + s.revalidating + " textPresent=" + !s.text.isEmpty()
+                + " stableChanged=" + s.stable.changed + " trial=" + s.research.trial
+                + "\n" + (s.capture == null ? "service=absent" : s.capture.diagnostics());
+    }
     /** Test APK only. Emit before UTP uninstalls the app; never depend on adb pull afterwards. */
     private String diagnostics(String stage) {
         java.util.concurrent.atomic.AtomicReference<String> snapshot = new java.util.concurrent.atomic.AtomicReference<>();
-        main(() -> {
-            Session s = session();
-            snapshot.set("synthetic=true stage=" + stage + " capturing=" + s.capturing
-                    + " paused=" + s.paused + " uiVisible=" + s.uiVisible + " revalidating=" + s.revalidating
-                    + " textPresent=" + !s.text.isEmpty() + " trial=" + s.research.trial
-                    + "\n" + (s.capture == null ? "service=absent" : s.capture.diagnostics()));
-        });
+        main(() -> snapshot.set("synthetic=true stage=" + stage + " " + captureState()));
         String state = snapshot.get();
         String name = testName.getMethodName() + "-" + (++diagnosticSequence) + "-" + stage;
         emitDiagnostic(name + "-state", state);
@@ -289,18 +291,32 @@ public class SmokeTest {
         fail("Timed out waiting for synthetic capture state\n" + diagnostics("state-timeout"));
     }
     private void duringFreshFrameWait(Runnable action) {
+        duringFreshFrameWait("fresh-frame", () -> true, action);
+    }
+    private void duringFreshFrameWait(String stage, java.util.function.BooleanSupplier ready, Runnable action) {
         long until = SystemClock.elapsedRealtime() + 10000;
+        String[] beforeAction = {""}, lastRejected = {"no fresh-frame wait observed"};
         while (SystemClock.elapsedRealtime() < until) {
             AtomicBoolean ran = new AtomicBoolean();
             main(() -> {
                 if (session().capture != null && session().capture.waitingForFreshFrame()) {
+                    if (!ready.getAsBoolean()) {
+                        lastRejected[0] = captureState();
+                        return;
+                    }
+                    // Check and act in one callback: no OCR completion may run between them.
+                    beforeAction[0] = captureState();
                     action.run(); ran.set(true);
                 }
             });
-            if (ran.get()) return;
+            if (ran.get()) {
+                emitDiagnostic(testName.getMethodName() + "-" + stage + "-before-action", beforeAction[0]);
+                return;
+            }
             SystemClock.sleep(10);
         }
-        fail("Never entered fresh-frame wait\n" + diagnostics("frame-wait-timeout"));
+        fail("Never entered fresh-frame wait with required precondition: " + stage
+                + "\nLast rejected state: " + lastRejected[0] + "\n" + diagnostics(stage + "-wait-timeout"));
     }
     @Test public void controlsPreserveCorrectionAndTrialUntilReturnedScreenActuallyChanges() {
         main(() -> {
@@ -351,7 +367,9 @@ public class SmokeTest {
     @Test public void realSystemProjectionPermissionStaticFramesRotationAndStop() throws Exception {
         shell("cmd appops set " + context.getPackageName() + " SYSTEM_ALERT_WINDOW allow");
         UiDevice device = UiDevice.getInstance(instrumentation);
-        main(() -> { session().top = 0; session().bottom = 100; });
+        // 共享仍全屏，OCR 区域裁掉动态系统栏，避免分钟变化使“静态画面”失效。
+        // SyntheticCaptureActivity 中文基线为画布 y=220/320；CI 竖/横屏均位于此区域内。
+        main(() -> { session().top = 12; session().bottom = 82; });
         Intent intent = new Intent().setClassName(context, "org.jevchat.mobile.SyntheticCaptureActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try (ActivityScenario<Activity> scenario = ActivityScenario.launch(intent)) {
             UiObject2 begin = device.wait(Until.findObject(By.text("Synthetic · 系统录屏授权")), 5000);
@@ -376,19 +394,31 @@ public class SmokeTest {
                 capture.sharedVisibilityChanged(true);
                 assertTrue("Repeated visibility must preserve the fresh-frame wait", capture.waitingForFreshFrame());
             });
-            main(() -> {
-                session().research.start(true, session().now());
-                session().research.begin("SYN-0001", session().now());
-            });
             // Reproduce the worst callback order during the 250ms detached-surface wait.
             // Visibility injection is a state regression, NOT a claimed single-App UI test.
-            duringFreshFrameWait(() -> {
-                session().capture.sharedVisibilityChanged(false);
+            // The earlier waitFor/visibility check does not pin OCR text. A later OCR
+            // variation can invalidate it before entry, even with system bars cropped out.
+            java.util.concurrent.atomic.AtomicReference<String> entryText = new java.util.concurrent.atomic.AtomicReference<>();
+            duringFreshFrameWait("controls-entry-stable-text", () -> {
+                Session s = session();
+                return s.capturing && !s.paused && !s.uiVisible && !s.revalidating && !s.stable.changed
+                        && s.text.contains("你好") && s.text.contains("明天");
+            }, () -> {
+                Session s = session();
+                entryText.set(s.text);
+                assertFalse("Stable entry text must exclude the overlay", s.text.contains("生成 / 手动重试"));
+                s.research.start(true, s.now());
+                s.research.begin("SYN-0001", s.now());
+                s.capture.sharedVisibilityChanged(false);
+                assertEquals("Visibility suspension must preserve entry text; " + captureState(), entryText.get(), s.text);
+                assertTrue("Visibility suspension must preserve trial; " + captureState(), s.research.trial);
                 context.startActivity(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             });
             waitFor(() -> session().uiVisible, 5000);
             main(() -> {
-                assertTrue(session().text.contains("你好")); assertTrue(session().research.trial);
+                assertTrue("Controls must retain stable text; " + captureState(), session().text.contains("你好"));
+                assertEquals("Controls must retain all entry text; " + captureState(), entryText.get(), session().text);
+                assertTrue("Controls must retain trial; " + captureState(), session().research.trial);
                 session().edit("Synthetic 人工纠正保留"); session().preferences("纠正目标", "纠正语气");
             });
             device.pressBack(); waitFor(() -> !session().uiVisible, 5000);
@@ -397,6 +427,7 @@ public class SmokeTest {
             main(() -> {
                 assertEquals("Synthetic 人工纠正保留", session().text);
                 assertEquals("纠正目标", session().goal); assertTrue(session().research.trial);
+                assertEquals("纠正语气", session().tone);
                 session().research.end(Research.Outcome.success, session().now());
             });
             // A visibility cancellation must recover even with no Activity or OCR callback
