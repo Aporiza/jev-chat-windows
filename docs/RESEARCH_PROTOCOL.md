@@ -60,7 +60,7 @@ schema 2 校验还包括任务归属在试次中不可变化、block/position �
 
 ## 5. 主观量表
 
-每条件任务块后、访谈前收集 SUS 和 NASA-TLX；保持相同中文译本和指导语，预先验证参与者理解。量表由研究者单独管理，当前 CLI 不计算问卷，不假装已收集。
+每条件任务块后、访谈前收集 SUS 和 NASA-TLX；保持相同中文译本和指导语，预先验证参与者理解。量表由研究者单独管理，单文件事件 CLI 不计算问卷。多会话工具 [tools.lab](LAB.md) 可按匿名会话与条件连接问卷，保留缺失，当前只有模拟问卷。
 
 - SUS：10 项、5 点作答，奇数项减 1、偶数项用 5 减作答，相加乘 2.5；范围 0–100，不是“百分比成功率”。缺项标为缺失，不自行填补。资料：John Brooke, *SUS — A quick and dirty usability scale*，AHRQ 托管原文。
 - NASA-TLX：六维（心理、身体、时间需求、绩效、努力、挫折）；本协议预先选择未加权六维平均并明确称 **Raw TLX**，同时报告分量表，不能冒称完成了原版加权比较。绩效方向统一为高分代表较差绩效/更高负担；任一缺项不算总分。资料：NASA Human Systems Integration Division, *NASA Task Load Index (TLX)*。
@@ -72,23 +72,23 @@ https://digital.ahrq.gov/sites/default/files/docs/survey/systemusabilityscale%25
 https://www.nasa.gov/human-systems-integration-division/nasa-task-load-index-tlx/
 ```
 
-## 6. 120 例语料收集与冻结计划（不是已存在数据）
+## 6. 合成场景与正式语料冻结计划
 
-目标 120 例独立场景：开发集 30、冻结测试集 90。建议六类各 20 例，每类开发 5 / 测试 15：日常安排、工作协调、误解澄清、明确边界、上下文不足/歧义、群聊目标及注入干扰。按场景来源/改写家族整体分组切分，防止同一对话近重复跨集合。该数量是收集目标，当前真实例数为 0；仓库 synthetic 演示只有 4 个虚构元数据试次，不计入 120。
+目标 120 例独立场景：开发集 30、冻结测试集 90。建议六类各 20 例，每类开发 5 / 测试 15：日常安排、工作协调、误解澄清、明确边界、上下文不足/歧义、群聊目标及注入干扰。按场景来源/改写家族整体分组切分，防止同一对话近重复跨集合。该数量是收集目标，当前真实例数为 0；仓库保留 4 个回归测试任务，另有 120 条独立编号的 AI 构造场景可运行，均不计入真实样本。合成场景公开可见，开发与测试分区只用于演练，未做家族级去重、双人仲裁或保密冻结。
 
 收集优先使用获授权且去标识化的场景或专家撰写场景，分别标明 real-consented / authored / synthetic；不能把 authored/synthetic 伪称真实聊天。表单包括 case_id、来源类型、同意/许可状态、场景类别、关系、沟通目标、消息列表、可核对事实/明确边界、允许/禁止动作、难度、两个标注者及仲裁；内容集独立受控，不混入默认事件日志或提交真实隐私。
 
-开发集用于调试提示、解析、边界规则及任务指引。冻结前完成来源审核、去重、标注一致性与仲裁；维护清单（case_id、split、SHA-256、schema/prompt/code 版本），由不参与调参者保存测试内容和哈希清单，记录冻结日期与签字。冻结后不得根据 90 例结果修改提示再报同一次测试；必要更改建立新版本、明确标记探索复测并使用新保留集。当前未生成“120 空壳记录”，未伪造冻结日期、哈希或标注。
+开发集用于调试提示、解析、边界规则及任务指引。冻结前完成来源审核、去重、标注一致性与仲裁；维护清单（case_id、split、SHA-256、schema/prompt/code 版本），由不参与调参者保存测试内容和哈希清单，记录冻结日期与签字。冻结后不得根据 90 例结果修改提示再报同一次测试；必要更改建立新版本、明确标记探索复测并使用新保留集。实验室生成的内容摘要只标识当前合成版本，不能作为正式冻结凭证。
 
-离线事件 CLI 评估交互元数据，不自动给这 120 例判心理真值。内容评估由独立盲评协议计算事实/边界符合度、不可用率，人工确认依据；网络模型评估属于未来获授权执行步骤。
+离线事件 CLI 评估交互元数据。实验室自动核对动作标签、逐字证据、回复有无及 OCR，不能据此判断心理意图、语义正确性或最终文本质量。内容评估由独立盲评协议计算事实/边界符合度、不可用率，人工确认依据；网络模型评估属于未来获授权执行步骤。
 
 ### 可导入任务清单格式（已实现）
 
 顶层仅允许 schema=1、task_set_version=`TS-0001` 形状、kind、synthetic、tasks。kind 为 synthetic / pilot / frozen_120；synthetic 必须与 kind 一致。每行仅允许：case_id（synthetic 用 `SYN-0001`，非 synthetic 用 `CASE-0001`）、task_group=X/Y/Z、split=demo/dev/test、difficulty=low/medium/high、goal、style、relationship。ID 固定前缀+四位数字，不允许姓名/路径/URL；拒绝重复 ID、重复 JSON 字段、未知字段、任意文本和过大文件。
 
-goal 枚举：clarify（澄清）、schedule（安排）、boundary（边界）、coordinate（协作）；style：neutral/polite/casual；relationship：unspecified/friends/colleagues/family。中文实际基线由 `/Users/liu/Documents/ChatGPT/人机交互 2/jev-chat-push/core/study.py` 统一定义，版本为 hci-v2；改定义须更新策略版本。clear C 覆盖后下一试次重新取清单基线，不沿用普通偏好。清单对象不可变，SHA-256 基于规范 JSON（包含任务顺序）。同版本内容变更会改变摘要，必须重新登记版本，不可冒充原冻结内容。
+goal 枚举：clarify（澄清）、schedule（安排）、boundary（边界）、coordinate（协作）；style：neutral/polite/casual；relationship：unspecified/friends/colleagues/family。中文实际基线由 `core/study.py` 统一定义，版本为 hci-v2；改定义须更新策略版本。clear C 覆盖后下一试次重新取清单基线，不沿用普通偏好。清单对象不可变，SHA-256 基于规范 JSON（包含任务顺序）。同版本内容变更会改变摘要，必须重新登记版本，不可冒充原冻结内容。
 
-frozen_120 必须恰好 120 行、30 dev/90 test；pilot 可 1–120 行；synthetic 只能 demo。正式清单由研究者收集/审核后导入，元数据校验不证明已获许可或确有真人来源。仓库唯一附带清单 `/Users/liu/Documents/ChatGPT/人机交互 2/jev-chat-push/tests/fixtures/synthetic-tasks.json` 为 4 个明确演示任务，不是正式 120 例。正式任务正文另存受控目录，清单不含正文。
+frozen_120 必须恰好 120 行、30 dev/90 test；pilot 可 1–120 行；synthetic 只能 demo。正式清单由研究者收集/审核后导入，元数据校验不证明已获许可或确有真人来源。`tests/fixtures/synthetic-tasks.json` 为 4 个演示任务。`tools.lab` 导出的 `tasks.json` 为 120 例合成元数据，均保持 split=demo。正式任务正文另存受控目录，清单不含正文。
 
 ## 7. 知情同意、隐私与退出
 

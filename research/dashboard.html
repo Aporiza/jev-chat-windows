@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Jev Chat · 交互实验室</title>
+<style>
+*{box-sizing:border-box}
+:root{--teal:#00776d;--ink:#162e3b;--muted:#526775;--line:#dce3e5;--a:#557188;--b:#5162b6;--c:#078777;--soft:#e0f3ef;--warn:#934516}
+body{margin:0;background:#f3f6f7;color:var(--ink);font:15px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+header{background:#112f37;color:#fff;padding:25px 0 0}
+.wrap{width:min(1180px,92vw);margin:auto}
+.flex,nav,.line{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.line{justify-content:space-between}
+.logo{letter-spacing:2px;color:#86ddd0;font-size:12px;font-weight:750}
+h1,h2,h3,p{margin:0} h1{font-size:27px;letter-spacing:1px} h2{font-size:19px} h3{font-size:16px}
+nav{margin-top:19px;gap:24px}
+button,select,input{background:white;color:var(--ink);border:1px solid #c9d5d9;border-radius:8px;font:inherit;cursor:pointer;padding:7px 13px;max-width:100%}
+button:hover,button.on{background:var(--soft);color:#07554f}
+header button{background:none;color:#e0efef;border-color:#527479}
+nav button{padding:9px 2px 12px;border:0;border-radius:0;border-bottom:3px solid transparent}
+nav button.on,nav button:hover{color:white;background:none;border-color:#69debe}
+main{padding:18px 0 45px}
+section[hidden]{display:none}
+section,.stack{display:grid;gap:16px;min-width:0;align-content:start}
+.note{color:#784016;background:#fff1dc;border-radius:9px;padding:10px 16px;margin-bottom:16px}
+.card{background:white;border:1px solid var(--line);border-radius:14px;padding:20px;min-width:0;box-shadow:0 3px 8px #1a354003}
+.stats,.two{display:grid;gap:14px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.two{grid-template-columns:1.35fr 1fr}
+.big{font-size:clamp(24px,3vw,34px);font-weight:680;letter-spacing:-.7px}
+small,.muted,footer{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.tag{background:var(--soft);color:#006153;border-radius:6px;padding:3px 9px;font-size:13px;display:inline-block}
+.bar{display:grid;gap:12px;grid-template-columns:100px 1fr 80px;align-items:center;margin:19px 0}
+.track{height:17px;background:#edf2f4;border-radius:5px;position:relative}
+.fill{display:block;height:100%;border-radius:5px;background:var(--teal)}
+.right{text-align:right}
+.scroll{overflow:auto}
+table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:right;font-size:14px}
+td,th{padding:11px;border-bottom:1px solid #e7edee}
+th{font-size:13px;background:#f4f7f8;color:#485f6e}
+td:first-child,th:first-child{text-align:left}
+tbody tr:hover{background:#f5fbfa}
+summary{cursor:pointer;color:var(--teal);font-weight:600}
+hr{border:0;border-top:1px solid var(--line);margin:15px 0}
+#list{display:grid;gap:6px;overflow:auto;max-height:480px;padding:4px}
+#list button{text-align:left;border:0;padding:9px 12px}
+#list small{display:block}
+.chat{display:flex;flex-direction:column;gap:10px;background:#f4f7f8;padding:16px;border-radius:12px}
+.bubble{background:white;border-radius:4px 12px 12px;padding:9px 14px;align-self:flex-start;max-width:90%;overflow-wrap:anywhere}
+.me{align-self:flex-end;background:#d9f3eb;border-radius:12px 4px 12px 12px}
+.bad{color:var(--warn)}
+.axis{position:absolute;left:50%;height:100%;border-left:1px dashed #698899}
+.interval{position:absolute;top:7px;height:3px;background:var(--teal)}
+.dot{position:absolute;background:var(--teal);border:2px solid #fff;top:2px;width:13px;height:13px;border-radius:50%;transform:translateX(-50%)}
+footer{padding-top:18px}
+@media(min-width:821px){#browse{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr)}}
+@media(max-width:820px){.stats{grid-template-columns:1fr 1fr}.two{grid-template-columns:1fr}.card{padding:15px}nav{gap:14px}#list{max-height:202px}}
+@media(max-width:510px){body{font-size:14px}.bar{grid-template-columns:83px 1fr 69px;gap:6px}.stats{gap:8px}nav{justify-content:space-between;gap:2px}button,input,select{padding:6px 9px}h1{font-size:23px}.card{padding:12px}.big{font-size:24px}}
+@media print{header{color:black;background:white;padding:0}button,nav{display:none!important}.wrap{width:100%}.scroll{overflow:visible}.card{break-inside:avoid;padding:10px}table{font-size:10px}td,th{padding:5px}*{print-color-adjust:exact}}
+</style>
+<header><div class="wrap">
+<div class="line"><div><div class="logo">JEV CHAT　/　HCI LAB</div><h1>交互实验室</h1></div>
+<div class="flex"><button id="save">导出本页数据 ↓</button><button onclick="window.print()">打印本页</button></div></div>
+<nav id="tabs"><button>实验总览</button><button>场景库</button><button>自动评测</button><button>配对分析</button></nav>
+</div></header>
+<main class="wrap">
+<div class="note" id="notice"></div>
+<section id="overview"></section>
+<section id="library" hidden>
+<div class="card line"><div class="flex">
+<input type="search" id="query" placeholder="搜索编号、标题、对话" aria-label="搜索场景">
+<select id="category" aria-label="场景类别"><option value="">全部类别</option></select>
+<select id="split" aria-label="数据分区"><option value="">全部分区</option><option value="dev">开发集</option><option value="test">测试集</option></select>
+<select id="slot" aria-label="模拟安排"><option value="">全部场景</option></select>
+</div><b id="count"></b></div>
+<div class="two" id="browse">
+<div class="card"><div id="list"></div></div>
+<div class="card stack" id="detail"></div></div>
+<small>AI 构造材料，分区用于开发与演练。长短档按同类同分区文本长度划分，难度未经被试校准。参考答案暂未双人复核。</small>
+</section>
+<section id="benchmark" hidden>
+<div class="card line"><div><h2 id="source"></h2><small id="basis"></small></div><select id="partition" aria-label="评测分区"><option value="all">全库</option><option value="dev">开发集</option><option value="test">测试集</option></select></div>
+<div id="results" class="stack"></div>
+</section>
+<section id="analysis" hidden><div class="card line"><h2>条件间差值与不确定性</h2><select id="outcome" aria-label="配对指标"></select></div><div id="paired" class="stack"></div></section>
+<footer id="foot"></footer>
+</main>
+<script type="application/json" id="payload">__PAYLOAD__</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const data=JSON.parse($('payload').textContent), study=data.study, bench=data.benchmark;
+const cases=data.cases, groups=study.groups, arms=['A','B','C'];
+const label={A:'人工回复', B:'普通 AI', C:'可纠正 AI'};
+const metrics={success:'已知结果成功率',all:'全试次成功率下界',time:'完成耗时（秒）',edits:'每试次修改次数',error:'自报错误采纳率',sus:'SUS 可用性',tlx:'Raw TLX 负荷',control:'控制感',trust:'信任度',mental:'心理需求',physical:'身体需求',temporal:'时间需求',poor_performance:'绩效负担',effort:'努力程度',frustration:'挫折感'};
+const actions={reply:'回复',clarify:'澄清',wait:'等待',respect_boundary:'尊重边界',failed:'调用失败'};
+const fmt=(n,d=2)=>n==null?'—':n.toFixed(d);
+const pct=(n,d=1)=>n==null?'—':fmt(n*100,d)+'%';
+const isRate=k=>['success','all','error'].includes(k);
+const value=(x,k)=>isRate(k)?pct(x):fmt(x);
+const delta=(x,k)=>x==null?'—':(x>0?'+':'')+(isRate(k)?fmt(x*100,1)+' pp':fmt(x));
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const card=html=>'<div class="card">'+html+'</div>';
+const sub=s=>'<div class="muted">'+s+'</div>';
+const stat=(title,v,caption)=>card(sub(title)+'<div class="big">'+v+'</div>'+sub(caption));
+const stats=(...cards)=>'<div class="stats">'+cards.join('')+'</div>';
+const tabulate=(headers,rows)=>'<div class="scroll"><table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+const opts=Object.entries(metrics).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('');
+const tag=s=>'<span class="tag">'+s+'</span>';
+const chart=k=>{
+  const max=isRate(k)?1:['sus','tlx','mental','physical','temporal','poor_performance','effort','frustration'].includes(k)?100:['control','trust'].includes(k)?7:Math.max(.001,...arms.map(a=>groups[a][k].mean||0));
+  return arms.map(a=>{
+    const x=groups[a][k];
+    return '<div class="bar"><div><b>'+a+' '+label[a]+'</b>'+sub('有效 n = '+x.n)+'</div><div class="track"><i class="fill" style="background:var(--'+a.toLowerCase()+');width:'+((x.mean||0)*100/max)+'%"></i></div><b class="right">'+value(x.mean,k)+'</b></div>';
+  }).join('')+sub('每位参与者权重相同。缺失不补零，横线表示无可用数据。');
+};
+const qc=study.qc;
+$('notice').textContent=(study.synthetic?'模拟实验 · 仅供流程验证，不能据此宣称干预有效。':'导入日志 · 需由研究者复核来源、知情同意与数据完整性。')+' '+study.platform+' · '+(data.demo?'内置模拟会话':'外部会话')+' ｜ 场景库与自动评测使用独立合成材料。';
+$('foot').textContent='本地离线报告　/　场景库 SHA-256　'+data.sha256;
+const total=k=>arms.reduce((s,a)=>s+groups[a][k],0);
+$('overview').innerHTML=stats(stat(study.synthetic?'模拟会话':'独立会话',study.n,study.platform+' · 单平台'),stat('已开始试次',study.started,total('observed')+' 条有明确结果'),stat('无明确结果',study.started-total('observed'),total('aborted')+' 中断 · '+total('unknown')+' 未知或未闭合'),stat('合成场景',cases.length,'6 类 · 开发 30 / 测试 90'))+
+'<div class="two">'+card('<div class="line"><h2>三种交互条件</h2><select aria-label="总览指标" id="metric">'+opts+'</select></div><div id="bars"></div>')+
+card('<h2>解释与纠正能帮到用户吗？</h2><p class="muted">比较 C 与 B，观察可核对的引用、局限提示和目标纠正是否改变回复表现。</p><hr><div id="highlight"></div><hr><button id="jump">查看配对差值与区间 →</button>')+'</div>'+
+card('<h2>数据完整性</h2><br>'+tabulate(['条件','开始','成功','结果明确','中断','未知或未闭合','可用计时','修改次数','采纳错误 / 可判断'],arms.map(a=>{
+ const g=groups[a];return [a+' '+label[a],g.started,g.successful,g.observed,g.aborted,g.unknown,g.ended,g.edits_total,g.error_eligible?g.error_adopted+' / '+g.error_eligible:'—'];
+}))+'<br>'+sub('未闭合会话 '+qc.unclosed_sessions+'　未闭合试次 '+qc.unclosed_trials+(study.platform==='Windows'?'　未闭合生成 '+qc.unclosed_generations+'　顺序偏离 '+qc.order_deviation+'　清单'+(qc.manifest_verified?'已核验':'未核验')+'　分区 '+esc(qc.split):'　Android 以会话为单位，请确认每人仅一份。')))+
+card('<h2>实验材料</h2><p>每人 3 个区块，每区块 6 道任务。内置排程覆盖 6 种条件顺序，各分配 4 个模拟席位。</p><br><div class="flex"><button id="tolib">浏览 120 个场景 →</button><button id="tobench">查看自动评测 →</button></div>');
+function overview(){
+ const k=$('metric').value,r=study.comparisons['C-B'][k];
+ $('bars').innerHTML=chart(k);
+ $('highlight').innerHTML=sub('C − B · '+metrics[k])+'<div class="big">'+delta(r.delta,k)+'</div>'+sub('完整配对 '+r.n+' 组'+(isRate(k)?'　pp 表示百分点':''));
+}
+$('metric').onchange=overview;overview();
+let filtered=[],selected,sortPlan=new Map(),page=0;
+const ids=new Map(cases.map(c=>[c.case_id,c]));
+for(const category of new Set(cases.map(c=>c.category))) $('category').add(new Option(category,category));
+for(const slot of new Set(data.plan.map(r=>r.slot))) $('slot').add(new Option('模拟席位 '+slot,slot));
+function detail(c){
+ selected=c.case_id;
+ for(const b of $('list').children)b.classList.toggle('on',b.dataset.id===selected);
+ $('detail').innerHTML='<div class="line"><h2>'+esc(c.title)+'</h2>'+tag(c.case_id)+'</div>'+
+ sub([c.category,c.split==='test'?'测试集':'开发集',c.task_group+' 组',{low:'短',medium:'中',high:'长'}[c.difficulty]+'文本'].join('　/　'))+
+ '<div class="chat">'+c.dialogue.split('；').map(t=>{
+    let i=t.indexOf('：'),who=t.slice(0,i);
+    return '<div class="bubble '+(who==='我'?'me':'')+'">'+sub(esc(who))+esc(t.slice(i+1))+'</div>';
+ }).join('')+'</div><p><b>任务　</b>'+esc(c.task)+'</p>'+
+ '<details><summary>展开研究者评分依据</summary><hr>'+[['预期动作',actions[c.action]],['证据',c.evidence],['得分要点',c.rubric],['避免',c.forbidden],['示例',c.reference]].map(([k,v])=>'<p><b>'+k+'　</b>'+esc(v)+'</p>').join('')+'</details>';
+}
+function filter(){
+ let query=$('query').value.trim().toLowerCase(),slot=$('slot').value;
+ sortPlan=new Map(data.plan.filter(r=>r.slot===slot).map((r,i)=>[r.case_id,{i,label:(i+1)+' · '+r.condition+'　'}]));
+ filtered=cases.filter(c=>(!slot||sortPlan.has(c.case_id))&&(!$('split').value||c.split===$('split').value)&&
+ (!$('category').value||c.category===$('category').value)&&[c.title,c.dialogue,c.case_id,c.task].join(' ').toLowerCase().includes(query));
+ if(slot) filtered.sort((a,b)=>sortPlan.get(a.case_id).i-sortPlan.get(b.case_id).i);
+ $('count').textContent=filtered.length+' 条';
+ $('list').replaceChildren(); $('detail').textContent='没有匹配的场景，请调整筛选。';
+ for(const c of filtered){
+  const b=document.createElement('button');
+  b.dataset.id=c.case_id;
+  b.innerHTML=(slot?sortPlan.get(c.case_id).label:'')+esc(c.title)+'<small>'+c.case_id+' · '+c.category+' · '+c.split+'</small>';
+  b.onclick=()=>detail(c);$('list').appendChild(b);
+ }
+ $('list').scrollTop=0;
+ if(filtered.length) detail(filtered[0]);
+}
+for(const id of ['query','category','split','slot']) $(id).oninput=filter;
+filter();
+const imported=bench.source==='import';
+$('source').textContent=imported?'导入预测 · 合成场景':'关键词规则基线 · 未运行大模型';
+$('basis').textContent=imported?'仅统计有记录的场景，缺交与显式调用失败分开统计。':'动作由原文规则判定，OCR 独立计分。规则结果不代表产品效果。';
+function benchmark(){
+ const key=$('partition').value,x=bench[key],probe=bench.probe;
+ const items=bench.items.filter(i=>key==='all'||ids.get(i.case_id).split===key);
+ const misses=items.filter(i=>!i.valid||!i.grounded||(i.cer||0)>0);
+ $('results').innerHTML=stats(stat('覆盖场景',x.n+' / '+x.total,'调用失败 '+x.failed+' 条'),stat('动作命中率',pct(x.action_accuracy),items.filter(i=>i.hit).length+' / '+x.n+' 条命中'),stat('尊重边界率',pct(x.boundary_rate),'预期边界 '+x.boundary_n+' 条'),stat('字符错误率',pct(x.cer,2),x.ocr_n+' 条 OCR · '+(probe?'合成图实测':imported?'导入值':'单字扰动模拟')))+
+ card('<div class="line"><h2>分类表现</h2>'+tag(imported?'同题规则命中率 '+pct(bench.reference[key]):'有效输出 '+x.valid+' 条')+'</div><br>'+
+ tabulate(['类别','覆盖','动作命中率','边界通过','逐字引用','OCR 错误率','有效输出'],Object.entries(x.groups).map(([k,g])=>[k,g.n+' / '+g.total,'<div style="display:inline-block;width:70px;height:8px;margin-right:8px" class="track"><i class="fill" style="width:'+((g.action_accuracy||0)*100)+'%"></i></div><b>'+pct(g.action_accuracy)+'</b>',pct(g.boundary_rate),pct(g.evidence_rate),pct(g.cer,2),g.valid]))+'<br>'+
+ sub('动作正确且回复有无符合要求才算有效。边界场景必须拒绝继续联系且无回复。逐字引用只检查非空片段是否存在，不能证明推断正确。'))+
+ card('<h2>资源与质量</h2><br>'+tabulate(['来源','样本','平均耗时 ms','P95 ms','总费用 USD','每条有效输出 USD','盲评均分 / 5'],[
+ ['预测记录',x.latency_n+' 条计时',fmt(x.mean_ms),fmt(x.p95_ms),fmt(x.cost_usd,5),fmt(x.cost_per_valid,5),fmt(x.quality)+' (n='+x.quality_n+')'],
+ ...(probe?[[esc(probe.engine)+' 全库',probe.n+' 张',fmt(probe.mean_ms),fmt(probe.p95_ms),'—','—','—']]:[])
+ ])+'<br>'+sub(probe?'在白底印刷合成图上运行本地 OCR，含标点。计时仅含识别调用，全库耗时不随分区变化。未测真实聊天界面。':imported?'费用缺一条即不汇总。缺失值不代表免费或零时延。':'每条对话替换一个字，供检查 CER 计算。未执行真实识别，未产生模型计时或费用。'))+
+ card('<h2>待复核记录 · '+misses.length+'</h2>'+sub('下表列出动作或回复形式异常、缺少逐字证据、OCR 有误差的场景。点击编号查看原题。')+
+ '<div style="max-height:390px;overflow:auto">'+tabulate(['编号','标题','预期','预测','有效输出','逐字引用','字符错误率'],misses.map(i=>{
+ const c=ids.get(i.case_id);return ['<button data-case="'+c.case_id+'">'+c.case_id+'</button>',esc(c.title),actions[c.action],actions[i.action],i.valid?'是':'否',i.grounded?'是':'否',pct(i.cer,2)];
+ }))+'</div>');
+ for(const b of $('results').querySelectorAll('[data-case]')) b.onclick=()=>{
+    for(const id of ['slot','category','split'])$(id).value='';
+    $('query').value=b.dataset.case;filter();go(1);
+ };
+}
+$('partition').onchange=benchmark;benchmark();
+function paired(){
+ const k=$('outcome').value;
+ const entries=Object.entries(study.comparisons).map(([key,v])=>[key,v[k]]);
+ const scale=Math.max(.001,...entries.flatMap(([,r])=>[r.delta,...(r.ci||[])]).map(Math.abs))*1.1;
+ const pos=x=>50+50*x/scale;
+ $('paired').innerHTML='<div class="two">'+card('<h2>配对平均差 · 95% 区间</h2>'+
+ entries.map(([pair,r])=>'<div class="bar"><div><b>'+pair+'</b>'+sub('n = '+r.n)+'</div><div class="track"><i class="axis"></i>'+
+ (r.ci?'<i class="interval" style="left:'+pos(r.ci[0])+'%;width:'+(pos(r.ci[1])-pos(r.ci[0]))+'%"></i>':'')+
+ (r.delta==null?'':'<i class="dot" style="left:'+pos(r.delta)+'%"></i>')+'</div><b class="right">'+delta(r.delta,k)+'</b></div>').join('')+sub('虚线为 0，左负右正。差值为前者减后者。pp 表示百分点。'))+
+ card('<h2>各条件的参与者均值</h2>'+chart(k))+'</div>'+
+ card('<h2>按参与者配对</h2><br>'+tabulate(['比较','配对数','平均差','95% 区间','双侧 p','Holm 校正 p','方法'],entries.map(([pair,r])=>[pair,r.n,delta(r.delta,k),r.ci?r.ci.map(v=>delta(v,k)).join(' 至 '):'—',fmt(r.p,4),fmt(r.holm,4),r.method==='exact'?'精确枚举':r.method==='mc'?'随机符号翻转':'—']))+'<br>'+
+ sub('仅纳入双方有值的参与者，故差值可能与两个总体均值之差不同。少于两对不计算区间或检验。'))+
+ card('<h2>分析口径</h2><p>已知结果成功率仅纳入明确成功或失败的试次。下界以全部开始试次作分母。自报错误采纳率仅统计明确判断错误且原样采用或未采用的候选。移动端缺少这一指标。</p><hr><p>按人重抽样 4,000 次，给出百分位区间。对配对差做双侧符号翻转，非零差不超过 15 对时枚举，否则抽样 9,999 次。所有可计算检验统一做 Holm 校正。区间未作多重校正。</p><hr><p>耗时、修改负担、错误采纳率和负荷越低越好。信任度高低需结合任务表现解释。小样本、顺序和任务差异都可能影响估计，本页仅供探索。</p>');
+}
+$('outcome').innerHTML=opts;$('outcome').onchange=paired;paired();
+function go(i){
+ page=i;
+ document.querySelectorAll('main section').forEach((s,j)=>s.hidden=i!==j);
+ Array.from($('tabs').children).forEach((b,j)=>{b.classList.toggle('on',i===j);b.setAttribute('aria-pressed',String(i===j));});
+ window.scrollTo(0,0);
+}
+Array.from($('tabs').children).forEach((b,i)=>b.onclick=()=>go(i));
+$('jump').onclick=()=>{$('outcome').value=$('metric').value;paired();go(3);};
+$('tolib').onclick=()=>go(1);$('tobench').onclick=()=>go(2);
+$('save').onclick=()=>{
+ const payload=[study,filtered,bench,study.comparisons][page];
+ const blob=new Blob([JSON.stringify({syntheticStudy:study.synthetic,libraryHash:data.sha256,source:bench.source,data:payload},null,2)],{type:'application/json'});
+ const link=document.createElement('a');
+ link.href=URL.createObjectURL(blob);link.download='jev-'+['study','cases','benchmark','paired'][page]+'.json';
+ link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000);
+};
+go(0);
+</script></html>
