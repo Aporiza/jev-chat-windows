@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jev Lab · 回复评测</title>
+<link rel="icon" href="/bird.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/site.css">
+<script src="/site.js" defer></script>
+</head>
+<body>
+<header><div class="wrap top">
+<div class="brand"><svg width="38" height="38" viewBox="0 0 40 40" aria-hidden="true"><path fill="#ec602d" d="M3 16C3 7 10 3 20 3s17 4 17 14v4c0 9-7 14-17 14l-5-.4-8 4 1-8C5 28 3 25 3 21Z"/><path fill="white" d="M10 20c8 0 12-4 18-11-1 10-4 18-12 18l-6-1 6-2Z"/><path d="m13 29 10-10" fill="none" stroke="#ec602d" stroke-width="1.6"/></svg>Jev <span>Lab</span></div>
+<nav><button class="nav active" id="testTab" aria-current="page"><i data-i="bubble"></i>评测台</button><button class="nav" id="historyTab"><i data-i="history"></i>评分记录</button></nav>
+<div class="model"><span id="status" class="status"><b></b><span id="modelName">OpenAI 待接入</span></span>
+<button class="outline" id="settings"><i data-i="sliders"></i>API 接入</button></div>
+</div></header>
+<main class="wrap">
+<section id="test">
+<div class="lead"><div><h1>回复评测台</h1><p>输入一条消息，看看 AI 怎么回，再给它打个分。</p></div>
+<button id="summary" class="summary"><i data-i="chart"></i>已评 <strong id="total">0</strong> 条 <span></span> 平均分 <strong id="mean">—</strong><i data-i="right"></i></button></div>
+<div class="grid">
+<div class="conversation">
+<section class="card inputCard">
+<div class="line"><h2><i data-i="message"></i>测试消息</h2><div class="actions"><button id="scenario" class="quiet"><i data-i="book"></i>场景库</button><button id="example" class="quiet"><i data-i="shuffle"></i>换个示例</button></div></div>
+<div class="writing"><textarea maxlength="4000" rows="3" id="message" aria-label="测试消息" placeholder="输入对方发来的消息，或从场景库中选择…"></textarea>
+<div class="line"><small id="caseName">自由输入</small><div class="actions"><button id="clearInput" class="plain" hidden>清空</button><small id="counter">0 / 4000</small></div></div></div>
+<div id="decision" hidden>
+<strong>这次你想怎么回？</strong><small id="decisionHint"></small>
+<div id="intents" class="tags"></div>
+<label id="reserveLabel" hidden>预留时间 <select id="reserve"><option value="">未确定</option><option value="0">无需预留</option><option value="10">10 分钟</option><option value="20">20 分钟</option><option value="30">30 分钟</option></select></label></div>
+<div class="line"><label class="mode"><i data-i="pen"></i><select id="mode" aria-label="回复模式"><option value="assist">协同推荐</option><option value="reply">基础代拟</option><option value="chat">直接问答</option></select><i data-i="down"></i></label>
+<button class="primary" id="generate"><i data-i="spark"></i><span>生成回复</span></button></div>
+</section>
+<section class="card responseCard" aria-live="polite">
+<div class="line"><h2><i data-i="spark"></i>AI 回复</h2><div class="actions"><button class="quiet" id="copy" hidden><i data-i="copy"></i>复制</button><button class="quiet" id="reset" hidden>新一轮</button></div></div>
+<div id="empty" class="art"><img src="/bird.svg" alt=""><div>等待生成回复</div><small>输入消息后，点击「生成回复」</small></div>
+<div id="loading" hidden><div class="spinner"></div>正在生成回复…<small>正在等待模型返回结果</small></div>
+<div id="failure" hidden><p id="failText" role="alert"></p><button class="outline" id="fix">检查 API 接入</button></div>
+<div id="answer" hidden><p id="reply"></p><div class="meta" id="meta"></div><details id="explain" hidden><summary>查看推荐依据</summary><div id="evidence"></div></details></div>
+</section>
+</div>
+<section class="card rating" id="rating">
+<div class="line"><h2><i data-i="star"></i>人工评分</h2><button class="quiet" id="openPrefs"><i data-i="tune"></i><span id="learnState">偏好学习</span></button></div>
+<div class="rateHead line"><h3>整体评价 <em>*</em></h3><small id="ratingLabel">请选择分数</small></div>
+<div class="stars" id="stars" role="group" aria-label="整体评价"></div>
+<div class="reasonHead line"><h3>评价标签</h3><small>选填 · 可多选</small></div>
+<div id="tags" class="tags"></div>
+<label class="note" for="note">补充意见 <small>选填</small></label>
+<textarea rows="3" id="note" maxlength="500" placeholder="哪里好，哪里还可以改进？"></textarea>
+<label class="saveText"><input type="checkbox" id="keep">同意研究者接收并保存本轮消息、AI 回复、评分、标签和意见</label>
+<button class="dark" id="save"><i data-i="check"></i>保存评分，下一条</button>
+<p class="privacy"><i data-i="lock"></i>提交后写入研究者电脑</p>
+</section>
+</div>
+</section>
+<section id="history" hidden>
+<div class="lead"><div><h1>评分记录</h1><p>按模型和模式查看个人评分。导出仅包含当前筛选的记录。</p></div><div class="actions"><button class="outline" id="json">JSON</button><button id="csv" class="primary"><i data-i="download"></i>导出 CSV</button></div></div>
+<div class="card stack">
+<div class="filters"><select id="filterModel" aria-label="筛选模型"></select><select id="filterMode" aria-label="筛选模式"><option value="">全部模式</option><option value="assist">协同推荐</option><option value="reply">基础代拟</option><option value="chat">直接问答</option></select>
+<button class="quiet" id="refresh">刷新记录</button><button id="deleteAll" class="quiet danger">清空所有记录</button></div>
+<div id="plan" class="notice"></div><div class="totals" id="totals"></div><div id="bars"></div><div id="records"></div><div class="line" id="pages"><button class="outline" id="prev">上一页</button><small id="page"></small><button class="outline" id="next">下一页</button></div>
+</div></section>
+<footer>基于上下文感知与用户偏好学习的人机协同智能回复推荐系统设计与实现</footer></main>
+<dialog id="preference" aria-labelledby="prefTitle">
+<div class="line"><h2 id="prefTitle">偏好学习</h2><button class="icon" data-close aria-label="关闭偏好"><i data-i="close"></i></button></div>
+<p>开启后，仅在协同推荐模式下，根据评分和标签调整后续候选的排序。事实错误不会被风格偏好抵消。</p>
+<label class="agree"><input type="checkbox" id="learn">允许在此浏览器学习我的风格偏好</label>
+<div class="notice" id="weights"></div>
+<p>关闭后暂停更新和应用，已有权重保留。重置可清除学到的偏好。切换测试者前请重置。</p>
+<div class="dialogButtons"><button class="quiet" id="resetPrefs">重置偏好</button><button class="primary" id="donePrefs">完成</button></div></dialog>
+<dialog id="config" aria-labelledby="confTitle">
+<div class="line"><h2 id="confTitle"><i data-i="sliders"></i>API 接入</h2><button data-close class="icon" aria-label="关闭设置"><i data-i="close"></i></button></div>
+<p>选择本次测试使用的模型，随时可以更换。</p>
+<label for="provider">模型服务商</label><select id="provider"></select><small class="base" id="base"></small>
+<div id="cloud" hidden>
+<p id="openaiHelp">使用领取赠额的组织下的 <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">项目 API Key</a>。<a href="https://platform.openai.com/settings/organization/billing/credit-grants" target="_blank" rel="noopener noreferrer">查看赠额</a></p>
+<label for="key">API Key</label>
+<div class="keyField"><input id="key" type="password" placeholder="粘贴该服务商的 API Key" autocomplete="off" spellcheck="false" maxlength="2048"><button id="showKey" class="plain">显示</button></div>
+<div class="notice" id="keyPolicy"></div>
+<label class="agree"><input type="checkbox" id="consent">我同意按以上方式使用本次 API</label>
+</div>
+<label for="model">模型 ID</label>
+<div class="pair"><input id="model" placeholder="输入或选择模型" list="ids" maxlength="160" autocomplete="off" spellcheck="false"><datalist id="ids"></datalist><button id="fetch" class="outline">获取模型</button></div>
+<select id="modelOptions" aria-label="可选模型" hidden></select>
+<div class="hint" id="configMsg" role="status"></div>
+<div class="dialogButtons"><button class="quiet" id="forget">清除当前接入</button><button class="primary" id="apply">使用此模型</button></div>
+</dialog>
+<dialog id="library" aria-labelledby="libTitle"><div class="line"><h2 id="libTitle"><i data-i="book"></i>场景库</h2><button data-close class="icon" aria-label="关闭场景库"><i data-i="close"></i></button></div>
+<p>30 条合成开发场景，点击填入。不会自动发给模型。</p>
+<select id="category" aria-label="场景类别"><option value="">全部类别</option></select>
+<div id="cases"></div></dialog>
+<dialog id="confirm" aria-labelledby="confirmText"><h2 id="confirmText"></h2><div class="dialogButtons"><button id="no" class="outline">取消</button><button id="yes" class="dark">继续</button></div></dialog>
+<dialog id="information" aria-labelledby="infoTitle"><h2 id="infoTitle">参与回复评测</h2>
+<p>请使用虚构消息，避免填写个人信息或真实聊天。你使用自己的 OpenAI API Key，可能消耗自己的额度。浏览器直接向 OpenAI 鉴权，研究者不接收密钥。</p>
+<p>点击生成时，消息、意图和候选会经 Cloudflare 隧道交给研究者电脑处理。提交评分后，研究者将保存消息、推荐结果、星级、标签、意见、模型与计时等信息，用随机编号汇总。记录会保留至研究者删除。可随时关页退出，已提交内容需联系研究者删除。</p>
+<div class="dialogButtons"><button class="quiet" id="leave">不参加</button><button id="join" class="primary">同意并继续</button></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

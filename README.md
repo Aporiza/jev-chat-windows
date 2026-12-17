@@ -1,4 +1,16 @@
-# JevChat-Windows
+# 基于上下文感知与用户偏好学习的人机协同智能回复推荐系统设计与实现
+
+Jev Chat 提供独立的回复评测网站、Windows 与 Android 客户端。当前研究先在 Jev Lab 验证三项改进。
+
+- 根据上下文检查时间、星期、数量、意图和明确边界，过滤冲突候选。
+- 在用户启用后，从评分和标签更新对简洁、亲切和正式程度的偏好，用于后续排序。
+- 需要本人决定时先询问接受、婉拒、澄清或暂不回复，允许用户自行确认预留时间。
+
+## Jev Lab 回复评测网站
+
+仅在本机使用时运行 `python3 -m tools.reply_site --open`。如要邀请异地测试者，安装 cloudflared 后运行 `python3 -m tools.share_reply` 或双击 `Jev-Lab.command`。只分享命令生成的访客链接。本机管理端为 `http://127.0.0.1:8765/`。测试者自带 OpenAI API Key，确认提交后评分和完整正文写入研究者电脑。详见[运行说明、实验方案和隐私边界](docs/REPLY_STUDY.md)。
+
+新算法使用独立网页验证，暂未改动屏幕捕捉流程。运行 `python3 -m tools.reply_checks` 可以查看合成反例检验结果。
 
 ## 原生 Android 独立工程（新增）
 
