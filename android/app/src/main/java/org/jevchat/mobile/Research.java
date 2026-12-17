@@ -16,14 +16,21 @@ public final class Research {
     private long sequence, started, generation;
     private int available;
     public boolean full;
+    private Boolean sessionSynthetic;
+    Boolean sessionSynthetic() { return sessionSynthetic; }
     public void start(boolean consent, long now) {
         if (!consent || active) throw new IllegalStateException("需要明确同意");
         rows.setLength(0); sequence = 0; full = false; started = now;
+        sessionSynthetic = null;
         session = UUID.randomUUID().toString(); active = true;
         emit(Event.session_start, now, -1, null);
     }
     public void begin(String id, long now) {
         if (!active || trial || !id.matches("(CASE|SYN)-[0-9]{4}")) throw new IllegalArgumentException("任务编号必须是 CASE-0001 或 SYN-0001 形状");
+        boolean synthetic = id.startsWith("SYN-");
+        if (sessionSynthetic != null && sessionSynthetic != synthetic)
+            throw new IllegalArgumentException("不能混用 SYN 和 CASE 任务。请先结束并导出本会话，再开启新会话。");
+        sessionSynthetic = synthetic;
         caseId = id; trialId = UUID.randomUUID().toString(); trial = true;
         generation = 0; available = 0;
         emit(Event.trial_start, now, -1, null);

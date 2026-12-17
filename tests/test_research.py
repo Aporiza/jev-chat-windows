@@ -131,12 +131,15 @@ class JudgeTests(unittest.TestCase):
             self.assertEqual(draft.call_args_list[0].kwargs[key], draft.call_args_list[1].kwargs[key])
 
     def test_settings_without_jev_never_reads_jev_key(self):
+        def read(env, data=None):
+            self.assertEqual(env, settings.LLM_ENV)
+            return "dummy"
         with patch.object(settings, "_config", return_value={}), \
-                patch.object(settings, "llm_key", return_value="dummy"), \
-                patch.object(settings, "jev_key", side_effect=AssertionError("must not read")):
+                patch.object(settings, "_get_key", side_effect=read):
             self.assertTrue(settings.has_key())
             config = settings.analysis_settings("")
             self.assertEqual(config.judge_backend, "llm")
+            self.assertEqual(config.llm_key, "dummy")
             self.assertEqual(config.jev_key, "")
 
 
@@ -374,7 +377,7 @@ class ResearchApplicationTests(unittest.TestCase):
         app = self.app
         self.harness.generate()
         with patch.object(settings, "_config", return_value={}), \
-                patch.object(settings, "llm_key", return_value="dummy"):
+                patch.object(settings, "_get_key", return_value="dummy"):
             config = settings.analysis_settings("")
         app.research.start(True, config, "CAB")
         app.research.begin_trial()

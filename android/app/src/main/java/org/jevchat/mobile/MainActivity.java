@@ -187,11 +187,18 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
     private void editDialog() {
         s.invalidate(); s.notifyChanged();
+        final long revision = s.contextRevision();
         LinearLayout box = Ui.column(this);
         Ui.text(box, "说话人不确定，请自行核对。录屏期间人工修改只保留到下一次画面变化；主流程仍为自动 OCR。");
         EditText input = Ui.edit(box, "聊天文本（最多12000字）", s.text, 12000); input.setMinLines(4);
         new AlertDialog.Builder(this).setTitle("纠正 / 手工输入备用").setView(box).setNegativeButton("取消", null)
-                .setPositiveButton("使用此文本", (d, w) -> s.edit(input.getText().toString())).show();
+                .setPositiveButton("使用此文本", (d, w) -> {
+                    if (revision != s.contextRevision()) {
+                        s.status("聊天内容已失效，请重新打开编辑窗口。");
+                        return;
+                    }
+                    s.edit(input.getText().toString());
+                }).show();
     }
     private void preferenceDialog() {
         if (!s.research.condition.equals("C") || (s.research.active && !s.research.trial)) { s.status("仅 C 条件可修改目标/语气；研究中请先开始试次"); return; }
@@ -273,12 +280,14 @@ public final class MainActivity extends Activity implements Session.Listener {
     private void trialDialog() {
         if (!s.research.active || s.research.trial) { s.status("请先开启会话，或先确认/中断当前试次"); return; }
         LinearLayout box = Ui.column(this);
-        EditText id = Ui.edit(box, "任务 case ID（CASE-0001 / SYN-0001）", "SYN-0001", 9);
+        EditText id = Ui.edit(box, "任务 case ID（CASE-0001 / SYN-0001）",
+                Boolean.FALSE.equals(s.research.sessionSynthetic()) ? "CASE-0001" : "SYN-0001", 9);
+        Ui.text(box, "同一会话只能使用一种任务类型。切换前请结束会话、导出日志，再开启新会话。");
         Ui.text(box, "SYN 表示 synthetic 离线构造任务，不是真实数据。请确认屏幕与任务对应，程序无法自动证明。A 不联网；B/C 统一基线目标/语气。");
         new AlertDialog.Builder(this).setTitle("开始一个任务试次").setView(box).setNegativeButton("取消", null)
                 .setPositiveButton("确认任务并开始", (d, w) -> {
                     try { s.invalidate(); s.resetPreferences(); s.research.begin(id.getText().toString(), s.now()); s.status("试次开始；复制仅记录操作，完成后请确认结果"); }
-                    catch (IllegalArgumentException e) { s.status("任务编号必须为 CASE-四位数字 或 SYN-四位数字"); }
+                    catch (IllegalArgumentException e) { s.status(e.getMessage()); }
                 }).show();
     }
     private void outcomeDialog() {

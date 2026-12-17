@@ -30,6 +30,10 @@ public final class Session {
     public Bitmap preview;
     public CaptureService capture;
     private String autoAttempt = "";
+    // An intentionally empty edit must survive revalidation of the same screen.
+    private boolean manualOverride;
+    private long contextRevision;
+    long contextRevision() { return contextRevision; }
     private Runnable timeout;
     public Session(Context context) { this.context = context; settings = new SettingsStore(context); }
     public long now() { return SystemClock.elapsedRealtime(); }
@@ -50,7 +54,12 @@ public final class Session {
     public void resetPreferences() { goal = "准确、尊重边界地回应"; tone = "礼貌简短"; }
     public void unsafeFrame(String reason) {
         revalidating = false;
-        invalidate(); stable.reset(); text = ""; autoAttempt = ""; interruptTrial(); status(reason);
+        stable.reset(); clearContext(); status(reason);
+    }
+    private void clearContext() {
+        contextRevision++;
+        manualOverride = false;
+        invalidate(); text = ""; autoAttempt = ""; interruptTrial();
     }
     public void suspendForControls(String reason) {
         invalidate(); stable.revalidate(); revalidating = true;
@@ -63,22 +72,26 @@ public final class Session {
         String accepted = stable.offer(value);
         if (stable.changed) {
             revalidating = false;
-            invalidate(); interruptTrial(); text = ""; autoAttempt = "";
+            clearContext();
             status = "画面文字变化，旧候选已废弃；等待两帧稳定（如有试次已中断）";
         }
         if (accepted != null && revalidating) {
             revalidating = false;
             status = "返回后两帧已核验：屏幕文字未变，保留人工纠正与当前试次";
         }
-        if (accepted != null && text.isEmpty()) { text = accepted; status = "本地 OCR 已稳定；说话人不确定，请核对后生成"; }
+        if (accepted != null && !manualOverride && text.isEmpty()) { text = accepted; status = "本地 OCR 已稳定；说话人不确定，请核对后生成"; }
         else if (value.trim().isEmpty()) status = "未识别到文字：可能空白、受保护画面或区域不合适";
         notifyChanged();
-        if (accepted != null && automatic && !text.isEmpty() && !autoAttempt.equals(text)) generate(true);
+        if (accepted != null && !manualOverride && automatic && !text.isEmpty() && !autoAttempt.equals(text)) generate(true);
     }
     public void edit(String value) {
-        invalidate(); text = value.trim(); autoAttempt = text;
+        invalidate(); contextRevision++; manualOverride = true;
+        text = value.trim(); autoAttempt = text;
+        // Even a transient OCR change must not re-enable transmission after clearing.
+        if (text.isEmpty()) automatic = false;
         research.event(Research.Event.manual_edit, now());
-        status("文本已人工纠正；本次请显式点击生成，下一次画面变化会使其失效");
+        status(text.isEmpty() ? "文本已清空，自动生成已关闭。画面未变时不会恢复原文。"
+                : "文本已人工纠正；本次请显式点击生成，下一次画面变化会使其失效");
     }
     public void preferences(String nextGoal, String nextTone) {
         if (!research.condition.equals("C") || (research.active && !research.trial)) {

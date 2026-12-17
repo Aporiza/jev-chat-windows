@@ -95,6 +95,24 @@ public class CoreTest {
         Research r = new Research(); r.start(true, 0); rejects(() -> r.begin("秘密聊天或sk-test", 1));
         assertFalse(r.export().contains("秘密")); assertFalse(r.export().contains("sk-test"));
     }
+    @Test public void trialCategoryLockedUntilNextSession() {
+        for (String first : new String[]{"SYN-", "CASE-"}) {
+            String other = first.equals("SYN-") ? "CASE-" : "SYN-";
+            Research r = new Research();
+            r.start(true, 0);
+            r.begin(first + "0001", 10);
+            r.end(Research.Outcome.aborted, 20);
+            String before = r.export();
+            rejects(() -> r.begin(other + "0002", 30));
+            assertFalse(r.trial);
+            assertEquals(before, r.export());
+            r.begin(first + "0002", 40);
+            r.stop(50);
+            r.start(true, 60);
+            r.begin(other + "0003", 70);
+            assertTrue(r.trial);
+        }
+    }
     @Test public void exportHasOnlyMobileWhitelist() {
         Research r = new Research(); r.start(true, 0); r.begin("SYN-0001", 10);
         r.generated(9, 0, Research.Event.generate_start, 20);

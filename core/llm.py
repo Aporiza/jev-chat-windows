@@ -9,6 +9,8 @@ SDK 都在函数里 import：桌面端一次只用到其中一家，启动时没
 """
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 try:  # 当模块导入 / 当脚本直接跑 都能用
     from .jev_client import JevError, _fail
 except ImportError:
@@ -16,6 +18,25 @@ except ImportError:
 
 # Anthropic 开思考模式时的预算：起草三句话用不上更多；max_tokens 必须比它大，下面会兜住
 _THINK_BUDGET = 2048
+
+
+def valid_base_url(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        uri = urlsplit(value)
+        return (uri.scheme == "https" and bool(uri.hostname) and uri.port != 0
+                and "@" not in uri.netloc and "\\" not in value
+                and "?" not in value and "#" not in value
+                and not any(c.isspace() or ord(c) < 32 for c in value))
+    except ValueError:
+        return False
+
+
+def _check_endpoint(base_url):
+    # None / 空串保留 SDK 默认地址；自定义来源在设置层另行要求非空。
+    if base_url not in (None, "") and not valid_base_url(base_url):
+        raise JevError("请使用有效的 HTTPS Base URL。")
 
 
 def _turns(user_turns: list[str], assistant: str = "assistant") -> list[dict]:
@@ -34,6 +55,7 @@ def chat(protocol: str, base_url: str | None, api_key: str, model: str, system: 
     thinking: 思考模式。OpenAI 协议没有统一字段，各家自己的开关由调用方经 extra_body 带进来；
               anthropic / gemini 是协议自带的参数，这里直接处理。
     """
+    _check_endpoint(base_url)
     if protocol == "anthropic":
         return _anthropic(base_url, api_key, model, system, user_turns,
                           temperature, max_tokens, thinking, timeout, usage_sink)
@@ -127,6 +149,7 @@ def _gemini(base_url, api_key, model, system, user_turns, temperature, max_token
 def list_models(protocol: str, base_url: str | None, api_key: str,
                 timeout: float = 10, headers: dict | None = None) -> list[str]:
     """某个地址上能用的模型 id，去重排序。失败抛 JevError，消息直接显示在设置页上。"""
+    _check_endpoint(base_url)
     if protocol == "anthropic":
         import anthropic
 
@@ -159,7 +182,6 @@ def list_models(protocol: str, base_url: str | None, api_key: str,
 if __name__ == "__main__":
     # ponytail: 不联网。在 SDK 边界上把客户端换成假的，只验「喂给 SDK 的参数对不对」——
     # 各家的字段名和思考开关是这层唯一会坏的东西。config 对象仍用真类型，字段名写错会当场炸。
-    import os
     import types as _t
 
     import anthropic
@@ -255,8 +277,6 @@ if __name__ == "__main__":
     assert list_models("gemini", "", "k") == ["gemini-1", "gemini-2"]
 
     # 出错 → 一句人话的 JevError，带上状态码，不泄露 key
-    os.environ["DEEPSEEK_API_KEY"] = "sk-secret"
-
     class _Boom(Exception):
         status_code = 401
 

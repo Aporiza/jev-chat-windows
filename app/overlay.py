@@ -841,7 +841,7 @@ class Overlay:
             bind(self.baseEdit, "自定义来源 Base URL", "setAccessibleName")
             self.baseLabel.setBuddy(self.baseEdit)
             box.addWidget(self.baseEdit)
-            self.baseEdit.textChanged.connect(lambda _: self.draft.keyEdit.clear())
+            self.baseEdit.textChanged.connect(lambda _: self._provider_changed(group))
         key_label = _tlabel("密钥", 13)
         box.addWidget(key_label)
         group.keyEdit = LineEdit()
@@ -874,21 +874,37 @@ class Overlay:
         group.status = _label("", 12, _MUTED)
         box.addWidget(group.status)
         group.providerBox.currentIndexChanged.connect(lambda _: self._provider_changed(group))
+        group.keyEdit.textChanged.connect(lambda _: self._invalidate_models(group))
+        group.deleteKey.toggled.connect(lambda _: self._invalidate_models(group))
         return group
 
     @staticmethod
     def _provider_of(group):
         return group.ids[max(0, group.providerBox.currentIndex())]
 
+    def _model_source(self, group):
+        provider = self._provider_of(group)
+        custom = group.kind == "draft" and provider in providers.CUSTOM
+        return provider, self.baseEdit.text().strip() if custom else None
+
+    def _invalidate_models(self, group):
+        group.request_id = getattr(group, "request_id", 0) + 1
+        current = group.modelBox.text()
+        group.modelBox.clear()
+        group.modelBox.setText(current)
+        bind(group.status, "", "setText")
+        group.fetchButton.setEnabled(not self._research_active and
+                                     (group.kind != "jev" or self.judgeBackend.currentIndex() == 1))
+
     def _provider_changed(self, group):
         """换来源：模型框回到这家该有的值（存的就是这家才用存的，否则用它的默认），状态清掉。"""
-        provider = self._provider_of(group)
+        provider, base = self._model_source(group)
         group.keyEdit.clear()  # A typed credential also belongs to the previously selected address.
         saved = settings.jev_provider() if group.kind == "jev" else settings.draft_provider()
         stored = settings.jev_model() if group.kind == "jev" else settings.draft_model()
-        group.modelBox.clear()
-        group.modelBox.setText(stored if provider == saved else group.table[provider].default)
-        bind(group.status, "", "setText")
+        self._invalidate_models(group)
+        same = provider == saved and (base is None or base == settings.draft_base_url().strip())
+        group.modelBox.setText(stored if same else group.table[provider].default)
         self._sync_model_fields()
 
     def _stored_key_for(self, group):
@@ -928,22 +944,22 @@ class Overlay:
         if group.deleteKey.isChecked():
             bind(group.status, "已选择删除密钥，请先保存；不会发送密钥。", "setText")
             return
-        provider = self._provider_of(group)
-        custom = group.kind == "draft" and provider in providers.CUSTOM
-        base = self.baseEdit.text().strip() if custom else None
+        provider, base = self._model_source(group)
+        if base is not None and not settings.valid_base_url(base):
+            bind(group.status, "请填写无账号、查询参数或片段的 HTTPS Base URL", "setText")
+            return
         key = group.keyEdit.text().strip() or self._stored_key_for(group)
         if not key:
             bind(group.status, "先填密钥", "setText")
             return
-        if custom and not settings.valid_base_url(base):
-            bind(group.status, "请填写无账号、查询参数或片段的 HTTPS Base URL", "setText")
-            return
+        group.request_id = getattr(group, "request_id", 0) + 1
+        request_id = group.request_id
         bind(group.status, "获取中…", "setText")
         group.fetchButton.setEnabled(False)
-        threading.Thread(target=lambda: self._list_models(group, provider, key, base),
+        threading.Thread(target=lambda: self._list_models(group, provider, key, base, request_id),
                          daemon=True).start()
 
-    def _list_models(self, group, provider, key, base):
+    def _list_models(self, group, provider, key, base, request_id):
         """后台线程：判断走 jev_client，起草按协议走 llm；失败把原因一起送回主线程。"""
         try:
             if group.kind == "jev":
@@ -957,10 +973,13 @@ class Overlay:
             reason = "" if models else "这个来源没返回任何模型"
         except Exception:  # Unsaved keys are not in environment-based redaction lists.
             models, reason = [], "获取失败，请检查密钥、网络或地址（不显示服务原文）。"
-        self._fetched.done.emit(group, models, reason)
+        self._fetched.done.emit((group, request_id, provider, base), models, reason)
 
-    def _models_fetched(self, group, models, reason):
+    def _models_fetched(self, request, models, reason):
         """回到主线程：填进下拉框，原来选中的还在列表里就留着。"""
+        group, request_id, provider, base = request
+        if request_id != group.request_id or (provider, base) != self._model_source(group):
+            return
         group.fetchButton.setEnabled(not self._research_active and
                                      (group.kind != "jev" or self.judgeBackend.currentIndex() == 1))
         if not models:
@@ -982,9 +1001,8 @@ class Overlay:
         group.providerBox.blockSignals(False)
         group.keyEdit.clear()
         group.deleteKey.setChecked(False)
-        group.modelBox.clear()
+        self._invalidate_models(group)
         group.modelBox.setText(model)
-        bind(group.status, "", "setText")
 
     def _preference_title(self):
         return self._preferences_chat if self.preferenceScope.currentIndex() == 1 else ""

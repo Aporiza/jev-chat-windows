@@ -30,6 +30,8 @@ class FakeRegistry:
     def OpenKey(self, *args):
         return self
 
+    CreateKey = OpenKey
+
     def __enter__(self):
         return self
 
@@ -64,7 +66,6 @@ class ApiSettingsTests(unittest.TestCase):
         # Replace the mapping itself: do not inspect/snapshot the developer's environment.
         self.stack.enter_context(patch.object(os, "environ", {}))
         self.stack.enter_context(patch.dict(sys.modules, winreg=self.registry))
-        self.notify = self.stack.enter_context(patch.object(settings, "_notify_env"))
 
     # Python 3.10 compatible (TestCase.enterContext was added in 3.11).
     def enterContext(self, cm):
@@ -77,6 +78,72 @@ class ApiSettingsTests(unittest.TestCase):
             os.environ[name] = "synthetic-inherited-" + name
             self.registry.values[name] = "synthetic-registry-" + name
 
+    def test_install_copy_loss_and_stale_generation(self):
+        settings.save(llm_key_text="synthetic-A", api_consent=True)
+        original = self.path.read_bytes()
+        other = self.tmp / "B" / "config.json"
+        other.parent.mkdir()
+        other.write_bytes(original)
+        with patch.object(settings, "_CONFIG", str(other)):
+            with self.subTest(copy=True):
+                self.assertFalse(settings.llm_key())
+            settings.save(draft_provider_text="openrouter", llm_key_text="synthetic-B", api_consent=True)
+            other.unlink()
+            with self.subTest(lost=True):
+                self.assertFalse(settings.analysis_settings("").llm_key)
+        with self.subTest(independent=True):
+            self.assertEqual(settings.llm_key(), "synthetic-A")
+        settings.save(llm_key_text="synthetic-C", api_consent=True)
+        self.path.write_bytes(original)
+        self.assertFalse(settings.llm_key())
+
+    def test_rewritten_destination_cannot_rebind_private_slot(self):
+        settings.save(draft_provider_text="custom_openai", draft_model_text="synthetic",
+                      draft_base_url_text="https://example.invalid/a", llm_key_text="synthetic-a",
+                      api_consent=True)
+        data = settings._config()
+        for url in ("https://example.invalid/b", "http://example.invalid/a"):
+            data["draft_base_url"] = url
+            data["api_key_state"][LLM_ENV]["destination"][1] = url
+            settings._write_config(data)
+            self.assertFalse(settings.analysis_settings("").llm_key)
+            self.assertFalse(settings.key_for_destination("draft", "custom_openai", url))
+        settings.save(delete_llm_key=True)
+        self.assertEqual(self.registry.values, {})
+
+    def test_old_state_and_shared_names(self):
+        for env in (JEV_ENV, LLM_ENV):
+            self.seed(env)
+        process, shared = dict(os.environ), dict(self.registry.values)
+        settings._write_config({"api_key_state": {LLM_ENV: {"destination": ["deepseek", ""]}}})
+        with self.subTest(old=True):
+            self.assertFalse(settings.llm_key() or settings.jev_key())
+        settings.save(llm_key_text="synthetic-a", jev_key_text="synthetic-b", api_consent=True)
+        settings.save(llm_key_text="synthetic-c", jev_provider_text="typesafe", api_consent=True)
+        settings.save(delete_llm_key=True)
+        self.assertEqual(os.environ, process)
+        self.assertEqual(self.registry.values, shared)
+
+    def test_legacy_http_replacement_runtime_and_pure_delete(self):
+        url = "http://example.invalid/v1"
+        settings._write_config({"draft_provider": "custom_openai", "draft_base_url": url,
+                                "draft_model": "synthetic"})
+        self.seed()
+        with self.subTest(runtime=True):
+            self.assertFalse(settings.analysis_settings("").llm_key)
+        with self.subTest(save=True), self.assertRaises(settings.ApiConfigurationError):
+            settings.save(llm_key_text="synthetic-new", api_consent=True)
+        settings.save(delete_llm_key=True)
+        self.assertFalse(settings.has_key())
+
+    def test_http_rejected_before_sdk(self):
+        sdk = types.SimpleNamespace(OpenAI=Mock(side_effect=RuntimeError()))
+        with patch.dict(sys.modules, openai=sdk):
+            for call, args in ((llm.chat, ("model", "system", ["turn"])), (llm.list_models, ())):
+                with self.subTest(call=call), self.assertRaises(jev_client.JevError):
+                    call("openai", "http://example.invalid", "synthetic", *args)
+            sdk.OpenAI.assert_not_called()
+
     def test_consent_rejection_has_no_side_effects(self):
         self.seed()
         before = dict(self.registry.values)
@@ -87,10 +154,9 @@ class ApiSettingsTests(unittest.TestCase):
                 settings.save(**changes)
             self.assertFalse(self.path.exists())
             self.assertEqual(self.registry.values, before)
-        self.notify.assert_not_called()
 
     def test_ordinary_preferences_do_not_read_or_migrate_keys(self):
-        with patch.object(settings, "_read_env", side_effect=AssertionError("must not read key")):
+        with patch.object(self.registry, "QueryValueEx", side_effect=AssertionError("must not read key")):
             settings.save(relationship_text="friends", context_n=12, debug_view_on=True,
                           draft_provider_text="deepseek", draft_model_text=settings.draft_model(),
                           jev_provider_text="openrouter", jev_model_text=settings.jev_model(),
@@ -99,32 +165,36 @@ class ApiSettingsTests(unittest.TestCase):
         self.assertEqual(settings.context(), 12)
         self.assertEqual(self.registry.values, {})
 
-    def test_blank_preserves_existing_key_and_legacy_compatibility(self):
+    def test_blank_preserves_bound_key_not_legacy(self):
         self.seed()
+        self.assertFalse(settings.llm_key())
+        settings.save(llm_key_text="synthetic-bound", api_consent=True)
         old = settings.llm_key()
         settings.save(llm_key_text="   ", context_n=15)
         self.assertEqual(settings.llm_key(), old)
         os.environ.pop(LLM_ENV)
         self.registry.values.pop(LLM_ENV)
-        self.assertEqual(settings.llm_key(), os.environ[LEGACY[LLM_ENV]])
+        self.assertEqual(settings.llm_key(), "synthetic-bound")
 
     def test_save_binds_key_and_registry_overrides_stale_process_snapshot(self):
         self.seed()
         settings.save(llm_key_text="synthetic-new", api_consent=True)
-        self.assertNotIn(LEGACY[LLM_ENV], os.environ)
-        self.assertNotIn(LEGACY[LLM_ENV], self.registry.values)
+        self.assertIn(LEGACY[LLM_ENV], os.environ)
+        self.assertIn(LEGACY[LLM_ENV], self.registry.values)
         os.environ[LLM_ENV] = "synthetic-stale-parent"
         self.assertEqual(settings.llm_key(), "synthetic-new")
-        self.registry.values.pop(LLM_ENV)
+        self.registry.values.pop(settings._slot(LLM_ENV))
         self.assertEqual(settings.llm_key(), "")
         self.assertNotIn("synthetic-new", self.path.read_text())
 
     def test_delete_clears_both_slots_and_tombstones_stale_fallback(self):
         for env in (LLM_ENV, JEV_ENV):
             self.seed(env)
+        process, shared = dict(os.environ), dict(self.registry.values)
+        settings.save(llm_key_text="synthetic-a", jev_key_text="synthetic-b", api_consent=True)
         settings.save(delete_llm_key=True, delete_jev_key=True)
-        self.assertEqual(os.environ, {})
-        self.assertEqual(self.registry.values, {})
+        self.assertEqual(os.environ, process)
+        self.assertEqual(self.registry.values, shared)
         for env in (LLM_ENV, JEV_ENV):
             self.seed(env)  # Simulate another old process or stale inherited snapshot.
         self.assertEqual(settings.llm_key(), "")
@@ -136,9 +206,10 @@ class ApiSettingsTests(unittest.TestCase):
 
     def test_deletion_wins_over_typed_replacement_without_consent(self):
         self.seed()
+        shared = dict(self.registry.values)
         settings.save(delete_llm_key=True, llm_key_text="synthetic-ignore")
         self.assertFalse(settings.has_llm_key())
-        self.assertEqual(self.registry.values, {})
+        self.assertEqual(self.registry.values, shared)
 
     def test_destination_change_clears_old_key_even_same_host_different_path(self):
         settings.save(draft_provider_text="custom_openai", draft_model_text="synthetic",
@@ -153,6 +224,7 @@ class ApiSettingsTests(unittest.TestCase):
     def test_provider_switch_clears_jev_and_draft_independently(self):
         self.seed(LLM_ENV)
         self.seed(JEV_ENV)
+        settings.save(llm_key_text="synthetic-a", jev_key_text="synthetic-b", api_consent=True)
         settings.save(jev_provider_text="typesafe", api_consent=True)
         self.assertFalse(settings.has_jev_key())
         self.assertTrue(settings.has_llm_key())
@@ -168,6 +240,7 @@ class ApiSettingsTests(unittest.TestCase):
 
     def test_unsaved_destination_never_gets_stored_key(self):
         self.seed()
+        settings.save(llm_key_text="synthetic-bound", api_consent=True)
         self.assertEqual(settings.key_for_destination("draft", "custom_openai", "https://new.invalid"), "")
         self.assertTrue(settings.key_for_destination("draft", "deepseek"))
         settings.save(draft_provider_text="custom_openai", draft_model_text="synthetic",
@@ -175,11 +248,11 @@ class ApiSettingsTests(unittest.TestCase):
         self.assertEqual(settings.key_for_destination("draft", "custom_openai", "https://example.invalid/v2"), "")
 
     def test_registry_delete_failure_is_reported_and_cannot_resurrect(self):
-        self.seed()
-        self.registry.fail_delete.add(LEGACY[LLM_ENV])
+        settings.save(llm_key_text="synthetic-bound", api_consent=True)
+        self.registry.fail_delete.add(settings._slot(LLM_ENV))
         with self.assertRaises(OSError):
             settings.save(delete_llm_key=True)
-        self.assertNotIn(LLM_ENV, self.registry.values)  # Still tried both names.
+        self.assertIn(settings._slot(LLM_ENV), self.registry.values)
         self.assertFalse(settings.has_llm_key())
         self.registry.fail_delete.clear()
         settings.save(delete_llm_key=True)
@@ -213,7 +286,7 @@ class ApiSettingsTests(unittest.TestCase):
 
         with patch.object(settings, "_write_config", side_effect=fail_final), self.assertRaises(OSError):
             settings.save(llm_key_text="synthetic-key", api_consent=True)
-        self.assertEqual(self.registry.values[LLM_ENV], "synthetic-key")
+        self.assertIn("synthetic-key", self.registry.values[settings._slot(LLM_ENV)])
         self.assertFalse(settings.has_llm_key())
 
     def test_endpoint_validation_prevents_credentials_in_url(self):
@@ -282,6 +355,64 @@ class ApiOverlayTests(unittest.TestCase):
         self.group.providerBox.currentIndex.return_value = 0
         self.group.keyEdit.text.return_value = ""
         self.group.deleteKey.isChecked.return_value = False
+        self.group.modelBox = Mock()
+        self.group.modelBox.text.return_value = "manual"
+
+    def test_late_results_after_reload_endpoint_change_and_new_request(self):
+        self.overlay._fetched = Mock()
+        self.group.keyEdit.text.return_value = "synthetic"
+
+        def fetch():
+            with patch.object(self.module.threading, "Thread") as thread, \
+                    patch.object(llm, "list_models", return_value=["model"]):
+                self.overlay._fetch_models(self.group)
+                thread.call_args.kwargs["target"]()
+            return self.overlay._fetched.done.emit.call_args.args
+
+        first = fetch()
+        self.overlay._set_group(self.group, "custom_openai", "manual")
+        for reason in ("reload", "endpoint", "newer"):
+            if reason == "endpoint":
+                first = fetch()
+                self.overlay.baseEdit.text.return_value = "https://other.invalid"
+            elif reason == "newer":
+                first = fetch()
+                latest = fetch()
+            self.group.modelBox.reset_mock()
+            self.group.fetchButton.reset_mock()
+            self.overlay._models_fetched(*first)
+            with self.subTest(reason=reason):
+                self.group.modelBox.addItems.assert_not_called()
+                self.group.fetchButton.setEnabled.assert_not_called()
+        self.overlay._models_fetched(*latest)
+        self.group.modelBox.addItems.assert_called_once_with(["model"])
+
+    def test_provider_and_key_invalidation_ignore_late_success_and_failure(self):
+        group = self.group
+        group.table = self.module.providers.DRAFT_PROVIDERS
+        group.ids.append("deepseek")
+        group.request_id = 1
+        self.overlay._sync_model_fields = Mock()
+        for change in ("provider", "key"):
+            request = (group, group.request_id, *self.overlay._model_source(group))
+            group.modelBox.reset_mock()
+            if change == "provider":
+                group.providerBox.currentIndex.return_value = 1
+                with patch.object(settings, "_config", return_value={}):
+                    self.overlay._provider_changed(group)
+                group.keyEdit.clear.assert_called_once()
+            else:
+                self.overlay._invalidate_models(group)
+            group.modelBox.clear.assert_called_once()
+            group.status.setText.assert_called_with("")
+            group.fetchButton.setEnabled.assert_called_with(True)
+            group.status.reset_mock()
+            group.fetchButton.reset_mock()
+            self.overlay._models_fetched(request, ["stale"], "")
+            self.overlay._models_fetched(request, [], "stale error")
+            group.modelBox.addItems.assert_not_called()
+            group.status.setText.assert_not_called()
+            group.fetchButton.setEnabled.assert_not_called()
 
     def test_listing_without_consent_never_reads_key_or_starts_thread(self):
         self.overlay.apiConsent.isChecked.return_value = False
@@ -306,7 +437,7 @@ class ApiOverlayTests(unittest.TestCase):
             self.overlay._fetch_models(self.group)
             thread.call_args.kwargs["target"]()
         self.overlay._list_models.assert_called_once_with(
-            self.group, "custom_openai", "synthetic-typed", "https://example.invalid/new")
+            self.group, "custom_openai", "synthetic-typed", "https://example.invalid/new", 1)
 
     def test_listing_delete_and_research_block_network(self):
         with patch.object(self.module.threading, "Thread") as thread:
@@ -320,8 +451,8 @@ class ApiOverlayTests(unittest.TestCase):
     def test_listing_error_and_model_echo_do_not_display_key(self):
         self.overlay._fetched = Mock()
         with patch.object(llm, "list_models", side_effect=RuntimeError("synthetic-unsaved")):
-            self.overlay._list_models(self.group, "custom_openai", "synthetic-unsaved", "https://example.invalid")
+            self.overlay._list_models(self.group, "custom_openai", "synthetic-unsaved", "https://example.invalid", 1)
         self.assertNotIn("synthetic-unsaved", str(self.overlay._fetched.done.emit.call_args))
         with patch.object(llm, "list_models", return_value=["model-safe", "echo-synthetic-unsaved"]):
-            self.overlay._list_models(self.group, "custom_openai", "synthetic-unsaved", "https://example.invalid")
+            self.overlay._list_models(self.group, "custom_openai", "synthetic-unsaved", "https://example.invalid", 2)
         self.assertEqual(self.overlay._fetched.done.emit.call_args.args[1], ["model-safe"])

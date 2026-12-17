@@ -339,6 +339,49 @@ public class SmokeTest {
             } finally { s.capturing = false; s.uiVisible = false; s.research.stop(s.now()); s.stop(); }
         });
     }
+    @Test public void clearingOcrSurvivesReturnAndDoesNotRegenerate() {
+        main(() -> {
+            Session s = session();
+            s.capturing = true;
+            try {
+                s.ocr("原文"); s.ocr("原文");
+                assertEquals("原文", s.text);
+                s.suspendForControls("synthetic entry");
+                s.automatic = true;
+                s.edit("  ");
+                assertFalse(s.automatic);
+                // Even if the user re-enables automation, do not restore the cleared text.
+                s.automatic = true;
+                s.suspendForControls("synthetic return");
+                s.ocr("原文"); s.ocr("原文"); s.ocr("原文");
+                assertEquals("", s.text);
+                assertFalse(s.status.contains("未配置运行时密钥"));
+                assertFalse(s.gate.busy());
+                s.automatic = false;
+                s.ocr("新画面"); s.ocr("新画面");
+                assertEquals("新画面", s.text);
+            } finally { s.capturing = false; s.stop(); }
+        });
+    }
+    @Test public void staleEditDialogCannotRestoreTextAfterStop() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            main(() -> session().edit("Synthetic 已过期"));
+            onView(withText("编辑 / 手工文本备用")).perform(scrollTo(), click());
+            onView(withText("使用此文本")).inRoot(isDialog()).check(matches(withText("使用此文本")));
+            main(() -> session().stop());
+            onView(withText("使用此文本")).inRoot(isDialog()).perform(click());
+            main(() -> {
+                assertEquals("", session().text);
+                assertNull(session().reply);
+                assertFalse(session().gate.busy());
+            });
+            onView(withText("编辑 / 手工文本备用")).perform(scrollTo(), click());
+            onView(withContentDescription("聊天文本（最多12000字）")).inRoot(isDialog())
+                    .perform(replaceText("synthetic-new"), closeSoftKeyboard());
+            onView(withText("使用此文本")).inRoot(isDialog()).perform(click());
+            main(() -> assertEquals("synthetic-new", session().text));
+        }
+    }
     @Test public void rejectingSystemProjectionDoesNotStartService() throws Exception {
         UiDevice device = UiDevice.getInstance(instrumentation);
         Intent intent = new Intent().setClassName(context, "org.jevchat.mobile.SyntheticCaptureActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
