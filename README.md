@@ -2,15 +2,15 @@
 
 Jev Chat 提供独立的回复评测网站、Windows 与 Android 客户端。当前研究先在 Jev Lab 验证三项改进。
 
-- 根据上下文检查时间、星期、数量、意图和明确边界，过滤冲突候选。
-- 在用户启用后，从评分和标签更新对简洁、亲切和正式程度的偏好，用于后续排序。
-- 需要本人决定时先询问接受、婉拒、澄清或暂不回复，允许用户自行确认预留时间。
+- 按说话人、事件和属性检查时间、星期、数量和变更，在支持的场景中列出推算依据。
+- 按关系、意图和场景隔离风格偏好，可从主动选择和本人认可的改写学习，可撤销和重置。
+- 按需确认意图，生成不同沟通策略的候选。合成场景可开启随机盲评，对比同一批草稿的两种排序。
 
 ## Jev Lab 回复评测网站
 
-仅在本机使用时运行 `python3 -m tools.reply_site --open`。如要邀请异地测试者，安装 cloudflared 后运行 `python3 -m tools.share_reply` 或双击 `Jev-Lab.command`。只分享命令生成的访客链接。本机管理端为 `http://127.0.0.1:8765/`。测试者自带 OpenAI API Key，确认提交后评分和完整正文写入研究者电脑。详见[运行说明、实验方案和隐私边界](docs/REPLY_STUDY.md)。
+仅在本机使用时运行 `python3 -m tools.reply_site --open`。如要邀请异地测试者，安装 cloudflared 后运行 `python3 -m tools.share_reply` 或双击 `Jev-Lab.command`。只分享命令生成的访客链接。本机管理端为 `http://127.0.0.1:8765/`。测试者先选择密钥对应的服务商。异地版可直接选 DeepSeek、OpenAI、Claude、Gemini 等，也可使用支持浏览器跨域访问的自定义 HTTPS 文本模型接口。密钥由浏览器直发所选服务，确认提交后评分和完整正文写入研究者电脑。详见[运行说明、实验方案和隐私边界](docs/REPLY_STUDY.md)。
 
-新算法使用独立网页验证，暂未改动屏幕捕捉流程。运行 `python3 -m tools.reply_checks` 可以查看合成反例检验结果。
+新算法使用独立网页验证，暂未改动屏幕捕捉流程。运行 `python3 -m tools.reply_checks` 可以查看合成反例检验结果。运行 `python3 -m tools.dialogue_checks --split holdout` 可复跑[短对话排序对照](docs/DIALOGUE_EVAL.md)。
 
 ## 原生 Android 独立工程（新增）
 

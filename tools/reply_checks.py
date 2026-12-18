@@ -154,8 +154,40 @@ def _feedback():
                 prefs=prefs, reordered=same_set and before['reply'] != after['reply'])
 
 
+def context_report():
+    """Paired replay only. Six orders of a question are correlated, not six participants."""
+    from itertools import permutations
+    from research.context_cases import FAMILIES, NEGATIVE
+
+    def trials():
+        for code,_,template,a,b,fmt,_ in FAMILIES:
+            choices=[fmt.format(a),fmt.format(b),'我再核实一下。']
+            for x,y in ((a,b),(b,a)):
+                yield code,template.format(x,y),choices,fmt.format(x)
+        for code,msg,choices,_ in NEGATIVE:
+            yield code,msg,choices,''
+
+    def counts():
+        return dict(correct=0,wrong=0,deferred=0,failed_groups=[])
+
+    results={k:dict(n=0,baseline=counts(),current=counts()) for k in ('answerable','unsupported')}
+    for code,msg,choices,gold in trials():
+        group=results['answerable' if gold else 'unsupported']
+        for order in permutations(choices):
+            group['n']+=1
+            for version in ('baseline','current'):
+                picked=rank(msg,order,verify=version=='current')['reply']
+                stats=group[version]
+                key='deferred' if not picked else 'correct' if picked==gold else 'wrong'
+                stats[key]+=1
+                if picked!=gold and code not in stats['failed_groups']:
+                    stats['failed_groups'].append(code)
+    return results
+
+
 def report():
-    return dict(categories=_pairs(), boundary=_boundaries(), feedback=_feedback())
+    return dict(categories=_pairs(), boundary=_boundaries(), feedback=_feedback(),
+                context=context_report())
 
 
 def main():

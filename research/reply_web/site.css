@@ -76,3 +76,48 @@ dialog input,dialog select,.filters select{padding:10px 12px}dialog button.icon{
 @media(max-width:700px){.top{flex-wrap:wrap;height:auto;gap:0;padding-top:13px}.brand{font-size:20px}.brand svg{width:32px}.top nav{order:3;width:100%;height:48px;gap:25px}.model .outline{padding:8px 10px;min-height:34px;font-size:13px}.status{font-size:12px}.lead{align-items:start;flex-direction:column;gap:10px}.summary{font-size:13px}.summary strong{font-size:15px}.card{padding:17px;border-radius:16px}.quiet{font-size:13px}h2{font-size:17px;gap:7px}.actions{gap:12px}.writing{margin:15px 0}.primary{padding:11px 16px}.stars{gap:4px}footer{font-size:11px}#modelName{max-width:87px}.stack{display:block}.stack>div{margin-bottom:14px}.filters select{max-width:100%}.art small{font-size:13px}.art img{height:92px}.rating .rateHead{margin-top:20px}}
 @media(max-width:380px){.status{display:none}.card{padding:14px}.actions{gap:8px}.actions i{display:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+#coopTools{margin:0 0 13px}
+.rel,.blindToggle{display:flex;gap:8px;align-items:center;font-weight:500;font-size:14px}
+.rel select{width:auto;padding:6px 9px;border-radius:9px;font-size:14px}
+.blindToggle input{margin:0}.blindToggle:has(:disabled){color:var(--muted)}
+#blindHelp{display:block;margin-top:5px}#controlLabel{justify-content:space-between;flex-wrap:wrap;margin-top:15px}
+#choicePanel{margin:16px 0}
+#choiceHint{font-size:13px;color:#765134;line-height:1.6}
+.candidate{background:white;border:1px solid #e8ddd5;border-radius:13px;margin-top:11px;padding:14px 16px;overflow-wrap:anywhere}
+.candidate.selected{border-color:#ec7d54;box-shadow:0 0 0 2px var(--tint)}
+.candidate b{font-size:12px;color:#ac441e;font-weight:600}
+.candidate p{white-space:pre-wrap;font-size:17px;margin:4px 0 11px}
+.candidate .actions{flex-wrap:wrap;gap:7px}
+.candidate button,#reject{font-weight:500;font-size:13px;min-height:33px;padding:6px 11px;border-radius:8px;background:#f7f6f4;border:1px solid var(--edge)}
+.candidate button[aria-pressed=true],#reject[aria-pressed=true]{background:#fff2ea;color:#ac411e;border-color:#efad94}
+.candidate .good[aria-pressed=true]{background:#e8f6ed;color:#216a51;border-color:#a4cfbb}
+.candidate .pick{margin-left:auto}#reject{margin-top:12px;background:white}
+#choicePanel .note{margin-top:14px}#rewrite{font-size:15px}
+#weights{white-space:pre-line}#comparison{margin:22px 0}
+.metricGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:14px 0}
+.metricGrid>div{border:1px solid var(--edge);border-radius:13px;padding:13px}
+.metricGrid strong{display:block;font-size:25px}.metricGrid meter{width:100%}
+#comparison p{margin-top:7px;color:#626467;font-size:14px}
+#candidateList,#choicePanel,.candidate,.rel{min-width:0}
+#history .record details p{white-space:pre-wrap}
+@media(max-width:520px){.metricGrid{grid-template-columns:1fr}.candidate{padding:10px}.candidate button{padding:5px 8px}
+.rel,.blindToggle{font-size:13px}.rel select{max-width:165px}.candidate p{font-size:16px}#rewrite{font-size:16px}
+#preference .dialogButtons{flex-wrap:wrap}.candidate .actions{gap:5px}}
+
+@media(min-width:851px){.rating{align-self:start;position:sticky;top:16px}#note{min-height:118px;flex:none}}
+@media(max-width:440px){.responseCard .actions{gap:10px}.responseCard .actions button{font-size:13px}.responseCard .actions i{display:none}}
+#customFields{border-radius:12px;background:#f7f7f5;padding:13px 15px;margin-top:12px}
+#customFields label:first-child{margin-top:0}#customFields .agree{margin:10px 0 0}
+#customFields label[for=authType]{margin-top:8px}
+#keyPolicy{overflow-wrap:anywhere}#config .base{line-height:1.5}
+#config select{width:100%}#config input:disabled{background:#f5f5f3}
+@media(max-width:480px){#config{padding:18px}#config input,#config select{font-size:16px}}
+
+#shortHelp{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:#fff6ef;border-radius:10px;padding:10px 13px;margin-bottom:12px}
+#shortHelp small,#rejectHelp{color:#8f421f;line-height:1.6}
+#shortHelp button{font-size:13px;color:#a53813}
+#rejectHelp{display:block;margin-top:6px}
+#comparison .choicesReport{border-top:1px solid var(--edge);margin-top:16px;padding-top:16px}
+#comparison .choicesReport b{font-size:15px}
+#comparison .choicesReport p{margin:7px 0;font-size:14px}

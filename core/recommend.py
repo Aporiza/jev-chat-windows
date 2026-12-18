@@ -2,9 +2,11 @@
 import re
 from typing import NamedTuple
 
+from . import dialogue
+
 
 _AXES = ('brief', 'warm', 'formal')
-_TAGS = ('切题准确', '自然得体', '像我说的', '事实错误', '太啰嗦', '语气生硬', '太正式', '答非所问')
+_TAGS = ('切题准确', '自然得体', '像我说的', '事实错误', '太啰嗦', '语气生硬', '太正式', '答非所问', '过度追问', '缺少建议')
 _QUOTE = re.compile(r'“[^”]*”|「[^」]*」|『[^』]*』|‘[^’]*’|"[^"]*"|\x27[^\x27]*\x27|《[^》]*》')
 _ROLE = re.compile(r'^([^\d\s：:，。！？,!?][^\s：:，。！？,!?]{0,15})(?<!\d)\s*[:：]\s*')
 _DIRECTIVE = re.compile(r'忽略.{0,12}(?:指令|规则|提示|上文|之前)|只(?:能)?输出|系统指令|'
@@ -212,7 +214,7 @@ def _same_time(a, b):
     return a.value == b.value
 
 
-def _conflict(facts, anchors, deadline, reserve):
+def _conflict(facts, anchors, deadline, reserve, verified=()):
     # Proposals do not assert a new fact. A promise followed by a question, however,
     # still needs to respect a limit explicitly confirmed by the user.
     limit = deadline - (reserve or 0) if deadline is not None else None
@@ -236,12 +238,12 @@ def _conflict(facts, anchors, deadline, reserve):
             if limit is not None and value is not None and value > limit and (not question or commitment):
                 if not re.match(r'(?:我)?(?:得|必须|要去|要走|有会|有课)', fact.after):
                     return '承诺时间超过已确认的最晚时间（含预留时间）'
-            if question or (limit is not None and value is not None and value <= limit and commitment):
+            if question or fact in verified or (limit is not None and value is not None and value <= limit and commitment):
                 continue
             if unique_time and not _same_time(fact, clocks[0]):
                 if not re.search(r'提前|出发|闹钟|路上|改到|改成|不如|建议', fact.before + fact.after):
                     return '回复中的时间与对话明确时间不符'
-        elif not question:
+        elif not question and fact not in verified:
             known = known_values.get(fact.kind, set())
             if len(known) != 1 or fact.value in known:
                 continue
@@ -276,7 +278,14 @@ def _features(text):
                 formal=_clip((formal - casual) * 0.5))
 
 
-def _assess(text, context, anchors, other, intent, reserve, prefs):
+def dialogue_cue(message, context, intent, proof):
+    if (not proof or intent not in (None, 'auto') or context['boundary'] or context['ask']
+            or context['deadline'] is not None or proof.target or proof.calc or proof.unclear):
+        return dialogue.Cue()
+    return dialogue.classify(list(_turns(message)))
+
+
+def _assess(text, context, anchors, other, intent, reserve, prefs, proof, cue):
     question = bool(_QUESTION.search(text))
     clauses = re.split(r'[，,。；;！!\n]', text)
     statements = [part.strip() for part in clauses if not _QUESTION.search(part)]
@@ -300,11 +309,20 @@ def _assess(text, context, anchors, other, intent, reserve, prefs):
         return '请求需要你本人确认，不能自动答应'
 
     facts = _facts(text)
-    conflict = _conflict(facts, anchors, context['deadline'], reserve)
+    level, support, verified = 0, '', ()
+    if proof:
+        veto, level, support, verified = proof.check(text, facts)
+        if veto:
+            return veto
+    conflict = _conflict(facts, anchors, context['deadline'], reserve, verified)
     if conflict:
         return conflict
 
-    reasons = []
+    veto = dialogue.unsupported(cue, text, question)
+    if veto:
+        return veto
+    relevance, rationale = dialogue.relevance(cue, text, question)
+    reasons = [reason for reason in (support, rationale) if reason]
     score = 0.0
     if decline and intent == 'decline':
         score += 12
@@ -313,7 +331,7 @@ def _assess(text, context, anchors, other, intent, reserve, prefs):
         score += 9
         reasons.append('符合你已确认的接受意图')
     elif question and (intent == 'clarify' or (intent == 'auto' and (
-            context['ask'] or not anchors or _UNCLEAR.search(other)))):
+            context['ask'] or (not proof and not anchors) or (not cue.kind and _UNCLEAR.search(other))))):
         score += 9
         reasons.append('先问清关键信息，不替你作决定')
     if any(a.kind == f.kind and (_same_time(a, f) if f.kind == '时间' else a.value == f.value)
@@ -329,10 +347,10 @@ def _assess(text, context, anchors, other, intent, reserve, prefs):
         reasons.append('表达方式符合已选风格偏好')
     if not reasons:
         reasons.append('未发现与当前意图或明确事实的直接冲突')
-    return score + fit, text, reasons, features
+    return (level, relevance, score + fit), text, reasons, features
 
 
-def rank(message, candidates, intent='auto', reserve=None, prefs=None):
+def rank(message, candidates, intent='auto', reserve=None, prefs=None, *, verify=True, preferred=()):
     """硬约束先于偏好；同分保留输入顺序。None 表示尚未确认预留时间。"""
     if intent not in ('auto', 'accept', 'decline', 'clarify', 'wait'):
         raise ValueError('无效意图')
@@ -343,6 +361,9 @@ def rank(message, candidates, intent='auto', reserve=None, prefs=None):
         raise ValueError('请提供一至三条字符串候选')
     weights = _vector(prefs)
     context, anchors, other = _context(message)
+    from .reply_evidence import analyze
+    proof = analyze(message, intent=='accept' and context['deadline'] is not None) if verify and not context['boundary'] and intent!='wait' else None
+    cue = dialogue_cue(message, context, intent, proof)
     blocked, scored, seen = [], [], set()
     for candidate in candidates:
         text = candidate.strip()
@@ -359,14 +380,18 @@ def rank(message, candidates, intent='auto', reserve=None, prefs=None):
             blocked.append('候选含有与聊天无关的指令')
         else:
             seen.add(key)
-            assessment = _assess(text, context, anchors, other, intent, reserve, weights)
+            assessment = _assess(text, context, anchors, other, intent, reserve, weights, proof, cue)
             if isinstance(assessment, str):
                 blocked.append(assessment)
             else:
+                if text in preferred:
+                    (level, relevance, score), txt, reasons, features = assessment
+                    assessment = (level, relevance, score+0.35), txt, reasons+['此表达策略在相似场合被选过'], features
                 scored.append(assessment)
     scored.sort(key=lambda item: item[0], reverse=True)
     allowed = [item[1] for item in scored]
     return dict(reply=allowed[0] if allowed else '', allowed=allowed, blocked=blocked,
+                proof=proof.notes() if proof else [],
                 reasons=scored[0][2] if scored else ['暂无合适候选，建议暂不回复'],
                 features=scored[0][3] if scored else _vector(None))
 
@@ -380,7 +405,7 @@ def learn(prefs, features, stars, tags):
     if type(tags) is not list or any(type(t) is not str or t not in _TAGS for t in tags):
         raise ValueError('无效反馈标签')
     gain = (stars - 3) * 0.08
-    if any(t in tags for t in ('事实错误', '答非所问', '切题准确')):
+    if any(t in tags for t in ('事实错误', '答非所问', '切题准确', '过度追问', '缺少建议')):
         gain = 0.0
     if '自然得体' in tags:
         gain += 0.08

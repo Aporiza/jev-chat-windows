@@ -10,13 +10,15 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from core.recommend import learn
+from core.recommend import learn, _features
 from research import reply_service
 from research.library import library
 from research.reply_service import Problem
 
 ASSETS = Path(__file__).resolve().parents[1]/'research'/'reply_web'
 FILES = {'/':('index.html','text/html'),'/site.js':('site.js','text/javascript'),
+         '/model_api.js':('model_api.js','text/javascript'),
+         '/study.js':('study.js','text/javascript'),
          '/site.css':('site.css','text/css'),'/bird.svg':('bird.svg','image/svg+xml')}
 
 
@@ -43,9 +45,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options','nosniff')
         self.send_header('Referrer-Policy','no-referrer')
         self.send_header('X-Frame-Options','DENY')
+        # Only the guest page accepts a tester-supplied HTTPS model origin.
+        extra_connections = " https:" if self.server.guest else ""
         self.send_header('Content-Security-Policy',
                          "default-src 'self'; object-src 'none'; base-uri 'none'; "
-                         "form-action 'none'; frame-ancestors 'none'; connect-src 'self' https://api.openai.com")
+                         "form-action 'none'; frame-ancestors 'none'; connect-src 'self'" + extra_connections)
         self.end_headers()
         self.wfile.write(data)
 
@@ -86,8 +90,11 @@ class Handler(BaseHTTPRequestHandler):
             except sqlite3.Error:
                 self.output({'error':'无法读取本机记录。'},500)
         elif self.path == '/api/providers':
-            self.output([dict(id=k,name=name,base=base) for k,(name,base) in reply_service.PROVIDERS.items()
-                         if not self.server.guest or k=='openai'])
+            if self.server.guest:
+                self.output([dict(id=k,name=name,base=base,protocol=protocol)
+                             for k,(name,base,protocol) in reply_service.BROWSER_PROVIDERS.items()])
+            else:
+                self.output([dict(id=k,name=name,base=base) for k,(name,base) in reply_service.PROVIDERS.items()])
         elif self.path == '/api/scenarios':
             self.output([{k:c[k] for k in ('case_id','category','title','dialogue')}
                          for c in library() if c['split']=='dev'])
@@ -131,6 +138,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise Problem(400,'缺少回复。')
             return reply_service.run(data,'',browser=True,completion=completion)
         if self.path=='/api/learn':
+            if not auth and type(data) is dict and set(data)=={'prefs','rewrite'}:
+                text=data['rewrite']
+                if not isinstance(text,str) or not text.strip() or len(text)>1000:
+                    raise Problem(400,'请核对修改后的表达。')
+                data=dict(prefs=data['prefs'],features=_features(text),stars=5,tags=['像我说的'])
             if auth or type(data) is not dict or set(data)!={'prefs','features','stars','tags'}:
                 raise Problem(400,'只接受评分和风格参数。')
             try:

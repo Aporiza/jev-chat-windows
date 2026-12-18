@@ -32,6 +32,14 @@ class TestSite(unittest.TestCase):
         return response.status,raw
 
     @patch('research.reply_service.exchange')
+    def test_browser_targets_never_become_local_proxies(self,send):
+        for provider in ('custom_chat','custom_responses','custom_gemini','custom_anthropic','gemini','anthropic'):
+            self.assertEqual(self.call(dict(self.body,provider=provider))[0],400)
+        status,raw=self.call(path='/api/providers',method='GET')
+        self.assertNotIn('custom_chat',raw)
+        send.assert_not_called()
+
+    @patch('research.reply_service.exchange')
     def test_cloud_chat(self, send):
         send.return_value = {'choices':[{'message':{'content':'晚上好！'}}],
                              'usage':{'prompt_tokens':42,'completion_tokens':3}}
@@ -173,7 +181,12 @@ class GuestTest(unittest.TestCase):
             self.assertEqual(request('/api/delete',{'id':'all'})[0],403)
             self.assertEqual(request('/api/reply',{'message':'hello'})[0],403)
             self.assertEqual(request('/api/providers',Authorization='Bearer DUMMY')[0],403)
-            self.assertEqual(len(request('/api/providers')[1]),1)
+            catalog={d['id']:d for d in request('/api/providers')[1]}
+            self.assertTrue({'deepseek','openai','anthropic','gemini','custom_chat','custom_responses',
+                             'custom_anthropic','custom_gemini','dashscope','moonshot','zhipu',
+                             'siliconflow','openrouter'} <= set(catalog))
+            self.assertNotIn('ollama',catalog)
+            self.assertEqual(catalog['deepseek']['base'],'https://api.deepseek.com')
             data=dict(provider='openai',model='gpt-test',message='早上好',mode='assist')
             payload=request('/api/prepare',data)[1]['request']
             self.assertFalse(payload['store'])
@@ -188,4 +201,27 @@ class GuestTest(unittest.TestCase):
             self.assertEqual(code,200)
             self.assertEqual(set(receipt),{'id','time','source'})
             self.assertEqual(store.list()[0]['note'],'语气合适')
+            for name,definition in catalog.items():
+                with self.subTest(provider=name):
+                    d=dict(data,provider=name,model='org/model-id:01')
+                    payload=request('/api/prepare',d)[1]['request']
+                    self.assertNotIn('base',payload)
+                    if definition['protocol']=='responses':
+                        self.assertIs(payload['store'],False)
+                    elif definition['protocol']=='gemini':
+                        self.assertEqual(payload['contents'][0]['parts'][0]['text'],'早上好')
+                    elif definition['protocol']=='anthropic':
+                        self.assertEqual(payload['messages'][0]['role'],'user')
+                        self.assertIn('system',payload)
+                    else:
+                        self.assertEqual(payload['messages'][0]['role'],'system')
+                    completed=request('/api/finish',dict(d,completion=dict(answer='["你好"]',
+                        latency_ms=80,input_tokens=18,output_tokens=2)))[1]
+                    self.assertEqual(completed['reply'],'你好')
+                    self.assertEqual(completed['provider'],name)
+                    self.assertEqual(request('/api/ratings',dict(row,id=str(uuid4()),provider=name))[0],200)
+            for invalid in [dict(data,provider='ollama'),dict(data,url='https://example.org'),
+                            dict(data,base='https://example.org'),dict(data,api_key='FAKE')]:
+                self.assertEqual(request('/api/prepare',invalid)[0],400)
+            self.assertEqual(request('/api/ratings',dict(row,id=str(uuid4()),provider='ollama'))[0],400)
             send.assert_not_called()
