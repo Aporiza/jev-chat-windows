@@ -16,6 +16,8 @@ from app.fill import fill
 from app.overlay import Overlay
 from app.version import VERSION
 from core.engine import ObsoleteAnalysis, analyze
+from core.desktop_reply import assist
+from core.native_reply import prefer
 from core.research import ResearchSession
 from core.study import load_task_set
 
@@ -45,7 +47,7 @@ study_tasks = None
 
 def chat_of(title):
     return chats.setdefault(title, {"history": deque(maxlen=60), "result": None, "rev": 0,
-                                    "target_rev": 0, "target": None, "senders": [], "eligible": False})
+                                    "target_rev": 0, "target": None, "profiles": {}, "senders": [], "eligible": False})
 
 
 def target_of(title):
@@ -172,16 +174,19 @@ def on_toggle_capture(on):
         spawn_worker()
 
 
-def analyze_bg(messages, version, config, target):
+def analyze_bg(messages, version, config, target, *, intent="", reserve=None, memory="{}"):
     try:
-        result = analyze(
-            messages, config.relationship, context=config.context, model=config.draft_model or None,
-            provider=config.draft_provider, base_url=config.draft_base_url or None,
-            reply_to=target, style=config.style, thinking=config.thinking,
-            jev_provider=config.jev_provider, jev_model=config.jev_model or None,
-            goal=config.goal, jev_key=config.jev_key, llm_key=config.llm_key,
-            judge_backend=config.judge_backend, condition=getattr(config, "condition", "normal"),
-            is_current=lambda: is_current(version))
+        if getattr(config, "condition", "normal") == "normal" and config.judge_backend == "llm":
+            result = assist(messages, config, target, intent, reserve, memory, lambda: is_current(version))
+        else:
+            result = analyze(
+                messages, config.relationship, context=config.context, model=config.draft_model or None,
+                provider=config.draft_provider, base_url=config.draft_base_url or None,
+                reply_to=target, style=config.style, thinking=config.thinking,
+                jev_provider=config.jev_provider, jev_model=config.jev_model or None,
+                goal=config.goal, jev_key=config.jev_key, llm_key=config.llm_key,
+                judge_backend=config.judge_backend, condition=getattr(config, "condition", "normal"),
+                is_current=lambda: is_current(version))
         results.put(("ok", result, version))
     except ObsoleteAnalysis:
         results.put(("obsolete", None, version))
@@ -207,7 +212,7 @@ def schedule(title):
         state["wanted"] = (title, time.monotonic() + _DEBOUNCE)
 
 
-def start_pending():
+def start_pending(intent='', reserve=None):
     wanted = state["wanted"]
     version = state["version"]
     if (not wanted or state["inflight"] or time.monotonic() < wanted[1]
@@ -234,7 +239,42 @@ def start_pending():
         ov.clear_outcome_reference()
     ov.set_busy(True)
     threading.Thread(target=analyze_bg,
-                     args=(tuple(chat["history"]), version, config, target), daemon=True).start()
+                     args=(tuple(chat["history"]), version, config, target),
+                     kwargs=dict(intent=intent, reserve=reserve,
+                                 memory=chat["profiles"].get(target, "{}")), daemon=True).start()
+
+
+def native_current(result):
+    if not result or not result.get("native") or research.active:
+        return False
+    version = result.get("version")
+    return (is_current(version) and state["chat"] == version.title == ov.current_chat()
+            and chat_of(version.title)["result"] is result and state["inflight"] is None)
+
+
+def native_action(result, action, value=None):
+    if not native_current(result):
+        ov.set_status("这条消息已变化，操作未生效。", "warning")
+        return
+    version = result["version"]
+    chat = chat_of(version.title)
+    target = result.get("reply_to")
+    data = result["native"]
+    if action == "reset":
+        chat["profiles"].pop(target, None)
+        ov.set_status("已清除此对话对象的本次偏好。")
+    elif action == "prefer" and not data.get("voted") and value in range(len(result["candidates"])):
+        chat["profiles"][target] = prefer(chat["profiles"].get(target, "{}"), data["scope"],
+                                         result["candidates"][value], data["strategies"][value])
+        data["voted"] = True
+        ov.set_status("已记住此场景的表达偏好，后续推荐生效。", "success")
+    elif action in ("accept", "decline", "clarify", "wait") and result["status"] == "decision":
+        chat["result"] = None
+        state["config"] += 1
+        update_version(version.frame, version.title)
+        ov.invalidate_replies()
+        state["wanted"] = (version.title, 0)
+        start_pending(action, value if action=="accept" else None)
 
 
 def on_target_change(title, name):
@@ -496,6 +536,7 @@ if __name__ == "__main__":
     capture_on, debug_on = multiprocessing.Event(), multiprocessing.Event()
     child = dbg = None
     ov = Overlay(on_fill=request_fill, can_fill=can_fill,
+                 native_action=native_action, native_current=native_current,
                  on_toggle_capture=on_toggle_capture, on_target_change=on_target_change,
                  on_toggle_debug=set_debug, on_settings_saved=on_settings_saved,
                  on_research_action=on_research_action, on_research_event=research_event,

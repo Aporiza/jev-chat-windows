@@ -1,4 +1,24 @@
-plugins { id 'com.android.application' }
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+// Package only the portable, offline policy. Never copy the repository or research data.
+def policyDir = layout.buildDirectory.dir('generated/reply-policy')
+def stagePolicy = tasks.register('stageReplyPolicy', Sync) {
+    from(rootProject.file('..')) {
+        include 'core/__init__.py', 'core/dialogue.py', 'core/recommend.py',
+                'core/reply_evidence.py', 'core/cooperative.py', 'core/native_reply.py'
+    }
+    into(policyDir)
+}
+chaquopy {
+    defaultConfig { version = '3.11' }
+    sourceSets.getByName('main') { srcDir(policyDir.get().asFile) }
+}
+tasks.configureEach {
+    if (name.contains('Python')) dependsOn(stagePolicy)
+}
 
 android {
     namespace 'org.jevchat.mobile'
@@ -7,8 +27,9 @@ android {
         applicationId 'org.jevchat.mobile'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '0.1-mobile'
+        versionCode 2
+        versionName '0.2-cooperative'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86' }
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     compileOptions {

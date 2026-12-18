@@ -17,7 +17,14 @@ public final class Reply {
     public final String action;
     public final boolean uncertain;
     public final List<String> quotes, candidates;
+    final String note, scope;
+    final List<String> strategies;
     private Reply(String action, boolean uncertain, List<String> quotes, List<String> candidates) {
+        this(action, uncertain, quotes, candidates, "", "", Collections.emptyList());
+    }
+    private Reply(String action, boolean uncertain, List<String> quotes, List<String> candidates,
+                  String note, String scope, List<String> strategies) {
+        this.note = note; this.scope = scope; this.strategies = Collections.unmodifiableList(strategies);
         this.action = action; this.uncertain = uncertain;
         this.quotes = Collections.unmodifiableList(quotes);
         this.candidates = Collections.unmodifiableList(candidates);
@@ -53,6 +60,21 @@ public final class Reply {
         if (boundary(input) || action.equals("respect_boundary") || action.equals("wait")) candidates.clear();
         return new Reply(boundary(input) ? "respect_boundary" : action,
                 (Boolean) m.get("uncertain") || action.equals("clarify"), quotes, candidates);
+    }
+    static Reply ranked(String json, String input) {
+        Map<?,?> data = (Map<?,?>) StrictJson.parse(json);
+        String action = (String) data.get("action");
+        List<String> quotes = strings(data.get("quotes"), 1, 3, 320);
+        for (String q : quotes) if (!input.contains(q)) throw invalid();
+        List<String> texts = strings(data.get("candidates"), 0, 3, 1200);
+        if (!Arrays.asList("reply","clarify","wait","respect_boundary").contains(action)
+                || (action.equals("wait") || action.equals("respect_boundary")) && !texts.isEmpty()) throw invalid();
+        List<?> raw = (List<?>) data.get("strategies");
+        if (raw.size() != texts.size()) throw invalid();
+        List<String> labels = new ArrayList<>();
+        for (Object x : raw) labels.add((String) x);
+        return new Reply(action, (Boolean) data.get("uncertain"), quotes, texts,
+                (String) data.get("note"), (String) data.get("scope"), labels);
     }
     private static List<String> strings(Object v, int min, int max, int length) {
         if (!(v instanceof List)) throw invalid();

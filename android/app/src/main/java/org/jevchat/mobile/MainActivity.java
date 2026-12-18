@@ -61,6 +61,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         });
         Ui.button(root, "停止录屏并废弃请求", v -> s.stop());
         Ui.button(root, "切换聊天 / 清空旧上下文", v -> {
+            s.forgetStyle();
             if (s.capture != null) s.capture.regionChanged(); else s.unsafeFrame("上下文已清空；手动换聊天后请重新核对");
         });
         Ui.text(root, "识别内容（两帧稳定后接受；文字变化立即废弃旧候选）");
@@ -91,6 +92,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         Ui.button(root, "C · 修改目标 / 语气", v -> preferenceDialog());
         candidates = Ui.column(this); root.addView(candidates);
         details = Ui.text(root, "");
+        Ui.text(root, "日常 C 模式先在本机核对意图与事实。点「更像我」才会记住表达偏好，仅当前进程有效。手机无法确认联系人，换聊天请清空。");
         Ui.text(root, "手机研究 · 默认不记录").setTextSize(21);
         Ui.text(root, "A 人工（不调用模型） / B 普通 AI / C 同基础生成 + 证据与纠正。mobile-v1 独立 schema，不是 Windows schema2。仅元数据，日志保存在内存；离开进程前导出。复制不等于成功。任务/条件/画面变化会中断试次。");
         studyStatus = Ui.text(root, "");
@@ -133,13 +135,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         transcript.setText(s.text.isEmpty() ? "暂无稳定文字；可以使用手工输入" : s.text);
         auto.setChecked(s.automatic); preview.setChecked(s.previewWanted);
         image.setImageBitmap(s.preview); image.setVisibility(s.previewWanted ? View.VISIBLE : View.GONE);
-        candidates.removeAllViews();
-        if (s.reply != null) for (int i = 0; i < s.reply.candidates.size(); i++) {
-            final int index = i;
-            final Reply displayed = s.reply;
-            Ui.text(candidates, (i + 1) + ". " + s.reply.candidates.get(i));
-            Ui.button(candidates, "复制候选 " + (i + 1), v -> s.copy(index, displayed));
-        }
+        ReplyControls.render(candidates, s);
         details.setText(s.reply != null && s.research.condition.equals("C") ? "动作：" + s.reply.actionLabel()
                 + "\n不确定：" + (s.reply.uncertain ? "是" : "模型未标记（不代表正确）") + "\n逐字证据：" + s.reply.quotes + "\n" + Reply.LIMIT : "");
         studyStatus.setText("条件 " + s.research.condition + "；会话 " + (s.research.active ? "已同意" : "关闭")

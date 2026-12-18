@@ -178,6 +178,14 @@ class _ReplyCard(_Surface):
         self.text.setTextInteractionFlags(Qt.TextSelectableByMouse)
         box.addWidget(self.text)
         bottom = QHBoxLayout()
+        self.vote = None
+        if owner._result.get("native") and owner.native_action:
+            shown = owner._result
+            self.vote = PushButton("更像我", self)
+            self.vote.setToolTip("只在本次运行中记住这个会话的表达偏好，不会发送这句话。")
+            self.vote.clicked.connect(lambda: owner._vote(shown, index))
+            self.vote.setEnabled(owner.native_current(shown) and not shown["native"].get("voted"))
+            bottom.addWidget(self.vote)
         bottom.addStretch(1)
         self.fillButton = bind((PrimaryPushButton if recommended else PushButton)("", self), "填入")
         bind(self.fillButton, lambda: T("填入 {reply}").format(reply=title()), "setAccessibleName")
@@ -198,13 +206,16 @@ class _ReplyCard(_Surface):
 class Overlay:
     def __init__(self, on_fill, on_toggle_capture=None, on_target_change=None, result_of=None,
                  on_toggle_debug=None, can_fill=None, on_settings_saved=None,
-                 on_research_action=None, on_research_event=None):
+                 on_research_action=None, on_research_event=None,
+                 native_action=None, native_current=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
         on_target_change(会话名, 人名) → 用户在群里挑了回复对象。
         on_toggle_debug(开不开) → 开关调试视图那个独立窗口。"""
         self.app = QApplication.instance() or QApplication([])
         setTheme(Theme.LIGHT)
         setThemeColor(_GREEN, save=False)
+        self.native_action = native_action
+        self.native_current = native_current or (lambda r: False)
         self.on_fill = on_fill
         self.on_toggle_capture = on_toggle_capture
         self.on_target_change = on_target_change
@@ -427,6 +438,28 @@ class Overlay:
         bind(self.insight, "根据当前聊天片段提出暂定建议；引用出处可核对，但解释仍可能错误，不代表心理测量。", "setToolTip")
         self.insight.hide()
         body.addWidget(self.insight)
+        self.nativePanel = QWidget()
+        panel = QVBoxLayout(self.nativePanel)
+        panel.setContentsMargins(0, 0, 0, 0)
+        self.decisionPanel = _Surface()
+        decisions = QVBoxLayout(self.decisionPanel)
+        decisions.addWidget(_label("这次想怎么回？", 15, _GREEN, True))
+        self.bufferBox = _FitCombo()
+        self.bufferBox.setAccessibleName("接受时预留时间")
+        decisions.addWidget(self.bufferBox)
+        for items in ((("accept","接受"),("decline","婉拒")), (("clarify","先问清楚"),("wait","暂不回复"))):
+            actions = QHBoxLayout()
+            for action,label in items:
+                button = PushButton(label)
+                button.clicked.connect(lambda checked=False,a=action: self._decide(a))
+                actions.addWidget(button)
+            decisions.addLayout(actions)
+        panel.addWidget(self.decisionPanel)
+        self.resetStyle = PushButton("清除此对话的本次偏好")
+        self.resetStyle.clicked.connect(lambda: self.native_action(self._result, "reset"))
+        panel.addWidget(self.resetStyle)
+        self.nativePanel.hide()
+        body.addWidget(self.nativePanel)
 
         self.empty = _Surface()
         empty_box = QVBoxLayout(self.empty)
@@ -1217,7 +1250,23 @@ class Overlay:
                             if configured else "配置模型和关系背景，\n让建议更贴近你们的对话。")
         self.setupButton.setVisible(not configured)
 
+    def _vote(self, result, index):
+        if self.native_current(result):
+            self.native_action(result, "prefer", index)
+            for card in self.cards:
+                if card.vote:
+                    card.vote.setEnabled(False)
+
+    def _decide(self, action):
+        if self.native_current(self._result):
+            minutes = self.bufferBox.currentData() if self.bufferBox.isVisible() else None
+            self.native_action(self._result, action, minutes)
+
     def invalidate_replies(self):
+        self.nativePanel.hide()
+        for card in self.cards:
+            if card.vote:
+                card.vote.setEnabled(False)
         self._current = False
         if self.cands:
             generated_at = self._result.get("generated_at") if self._result else None
@@ -1404,6 +1453,7 @@ class Overlay:
             self.show(result)
         else:
             self._result = None
+            self.nativePanel.hide()
             self.cands = []
             self._clear_cards()
             self.insight.hide()
@@ -1463,13 +1513,36 @@ class Overlay:
                 lines.append(explanation["warning"])
             bind(self.intent, "\n".join(lines))
             bind(self.tension, "不提供心理置信度")
+        data = result.get("native")
+        self.nativePanel.setVisible(bool(data and self.native_action and self.native_current(result)))
+        if data:
+            choose = result.get("status") == "decision"
+            self.decisionPanel.setVisible(choose)
+            self.resetStyle.setVisible(bool(self.cands))
+            deadline = data.get("deadline")
+            self.bufferBox.clear()
+            self.bufferBox.setVisible(choose and deadline is not None)
+            if choose and deadline is not None:
+                self.bufferBox.addItem("接受时 · 未确认预留时间", userData=None)
+                for minutes in (0,10,20,30):
+                    if deadline>=minutes:
+                        self.bufferBox.addItem("接受时预留 %d 分钟" % minutes, userData=minutes)
+                self.bufferBox.setCurrentIndex(0)
+            self.empty.hide()
+            self.tension.setText("本地核对")
+            self.summary.setText(data["note"])
+            quotes = "  /  ".join(data.get("quotes", []))
+            self.intent.setText(("依据原文 · "+quotes+"\n请核对识别文字与回复内容。") if quotes
+                                else "选择仅对当前这条消息有效。" if choose else "")
         self.insight.setVisible(result.get("condition") not in ("A", "B"))
         self.referenceNote.setVisible(bool(self.cands) and not self._compact)
         generated_at = result.get("generated_at")
         updated_at = datetime.fromtimestamp(generated_at).strftime("%H:%M") if generated_at else ""
         label = "更新" if self._current else "上次建议"
         bind(self.updated, lambda: " ".join(filter(None, (updated_at, T(label)))))
-        if result.get("status") == "boundary":
+        if result.get("status") in ("decision","wait"):
+            self.set_status("等待你选择本轮意图。" if result["status"]=="decision" else "本轮暂不回复。")
+        elif result.get("status") == "boundary":
             self.set_status("对方表达了明确边界，建议暂停联系。", "warning")
         elif result.get("status") == "uncertain":
             self.set_status("对话意图或事实不确定，建议先澄清或等待。", "warning")

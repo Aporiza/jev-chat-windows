@@ -186,6 +186,28 @@ class ApplicationTests(unittest.TestCase):
             self.app.fill_reply(result["candidates"][0], result)
         self.app.fill.assert_not_called()
 
+    def test_native_choice_is_only_valid_for_displayed_ocr_frame(self):
+        app = self.app
+        self.frame("A", "baseline")
+        self.frame("A", "append", [("her", None, "能替我值班吗？")])
+        app.state["wanted"] = None
+        cfg = types.SimpleNamespace(condition="normal", judge_backend="llm", context=10,
+                                    reply_target=False, llm_key="synthetic")
+        v = app.state["version"]
+        with patch("core.desktop_reply.chat") as network:
+            app.analyze_bg(tuple(app.chat_of("A")["history"]), v, cfg, None)
+            app.tick()
+            r = app.chat_of("A")["result"]
+            self.assertEqual(r["status"],"decision")
+            network.assert_not_called()
+        with patch.object(app.settings,"analysis_settings",return_value=cfg), patch.object(app.threading,"Thread") as t:
+            app.native_action(r, "decline")
+            self.assertEqual(t.call_args.kwargs["kwargs"]["intent"],"decline")
+            self.assertFalse(app.is_current(v))
+            self.frame("A", "append", [("her", None, "不用了")])
+            app.native_action(r, "accept")
+            t.assert_called_once()
+
     def test_own_reply_prevents_filling_cached_reply(self):
         result = self.generate()
         self.frame("A", "append", [("me", None, "已回复")])

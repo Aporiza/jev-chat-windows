@@ -26,6 +26,13 @@ public final class Session {
     public boolean capturing, paused, automatic, previewWanted, uiVisible, revalidating;
     public int left = 0, top = 12, right = 100, bottom = 82;
     public Reply reply;
+    private final java.util.concurrent.ExecutorService planningWorker =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private long planRevision;
+    private boolean planning;
+    NativeAdvisor.Plan decision;
+    private String styleMemory = "{}";
+    boolean voted;
     public long generation;
     public Bitmap preview;
     public CaptureService capture;
@@ -43,6 +50,8 @@ public final class Session {
     public void status(String value) { status = value; notifyChanged(); }
     public void invalidate() {
         if (gate.busy()) research.generated(generation, 0, Research.Event.generate_obsolete, now());
+        planRevision++;
+        planning = false; decision = null; voted = false;
         gate.cancel(); client.cancel(); reply = null; research.clearCandidates();
         if (timeout != null) main.removeCallbacks(timeout);
     }
@@ -100,7 +109,60 @@ public final class Session {
         invalidate(); goal = nextGoal; tone = nextTone;
         research.event(Research.Event.correct, now()); status("目标/语气已修改，请重新生成");
     }
-    public void generate(boolean auto) {
+    public void generate(boolean auto) { generate(auto, "", -1, null); }
+
+    void decide(NativeAdvisor.Plan displayed, String intent, int reserve) {
+        if (decision == null || decision != displayed || research.active || !research.condition.equals("C")) return;
+        generate(false, intent, reserve, null);
+    }
+
+    void vote(Reply displayed, int index) {
+        if (reply == null || reply != displayed || voted || research.active || revalidating
+                || reply.scope.isEmpty() || index < 0 || index >= reply.candidates.size()) return;
+        try {
+            styleMemory = NativeAdvisor.prefer(context, styleMemory, displayed, index);
+            voted = true;
+            status("已记住本次使用的表达偏好，切换聊天请清空。");
+        } catch (RuntimeException e) { status("未能更新偏好，原有设置保留"); }
+    }
+
+    void forgetStyle() {
+        styleMemory = "{}";
+        invalidate();
+        status("已清除本次偏好和旧候选");
+    }
+
+    private void prepare(boolean auto, String intent, int reserve) {
+        final long ticket = ++planRevision;
+        final String snapshot = text;
+        decision = null; reply = null; planning = true;
+        status("正在本机核对意图与时间…");
+        planningWorker.execute(() -> {
+            try {
+                NativeAdvisor.Plan plan = NativeAdvisor.plan(context, snapshot, intent, reserve);
+                main.post(() -> {
+                    if (ticket != planRevision) return;
+                    planning = false;
+                    if (!text.equals(snapshot) || research.active || !research.condition.equals("C")) return;
+                    if (plan.status.equals("ready")) {
+                        generate(auto, intent, reserve, plan);
+                    } else {
+                        if (plan.status.equals("decision")) decision = plan;
+                        if (plan.status.equals("boundary")) reply = Reply.boundaryReply();
+                        status(plan.note);
+                    }
+                });
+            } catch (RuntimeException | LinkageError e) {
+                main.post(() -> {
+                    if (ticket != planRevision) return;
+                    planning = false; automatic = false;
+                    status("本机核对未通过，未调用模型。请检查识别结果、密钥字样或预留时间。");
+                });
+            }
+        });
+    }
+
+    private void generate(boolean auto, String intent, int reserve, NativeAdvisor.Plan plan) {
         if (capturing && ((auto && uiVisible) || (revalidating && !uiVisible))) {
             status("返回共享页后需两帧重新核验；控制界面只允许显式生成，不自动发送"); return;
         }
@@ -110,12 +172,15 @@ public final class Session {
         if (text.trim().isEmpty()) { status("请等待稳定文字或先输入文本"); return; }
         if (paused && capturing) { status("采样已暂停，请恢复或停止录屏后使用手工模式"); return; }
         autoAttempt = text; // explicit generation also consumes automatic dedup; failures never loop
-        if (client.busy() || gate.busy()) { status("上一请求仍在执行或取消中，请稍后手动重试"); return; }
-        if (Reply.boundary(text)) { invalidate(); reply = Reply.boundaryReply(); status("检测到明确勿扰：不生成追问或回复候选"); return; }
+        if (planning || client.busy() || gate.busy()) { status("上一请求仍在执行或取消中，请稍后手动重试"); return; }
+        if (!research.active && research.condition.equals("C") && plan == null) {
+            prepare(auto, intent, reserve); return;
+        }
+        if (plan == null && Reply.boundary(text)) { invalidate(); reply = Reply.boundaryReply(); status("检测到明确勿扰：不生成追问或回复候选"); return; }
         if (!settings.hasKey()) { status("未配置运行时密钥；OCR 和手工操作仍可用，请到设置填写"); return; }
         long id = gate.begin(now(), research.condition, research.active, research.trial);
         if (id < 0) { status("生成至少间隔 5 秒；请稍后手动重试"); return; }
-        reply = null; generation = id;
+        voted = false; reply = null; generation = id;
         research.generated(id, 0, Research.Event.generate_start, now());
         status("正在生成，最多 30 秒；可随时取消");
         timeout = () -> {
@@ -126,7 +191,7 @@ public final class Session {
             }
         };
         main.postDelayed(timeout, 30000);
-        boolean started = client.request(settings, text, goal, tone, main, (result, error) -> {
+        boolean started = client.request(context, settings, text, goal, tone, plan, styleMemory, main, (result, error) -> {
             if (!gate.accepts(id, now())) {
                 if (gate.busy() && generation == id) {
                     research.generated(id, 0, Research.Event.generate_failed, now());
@@ -170,6 +235,7 @@ public final class Session {
         if (old != null && !old.isRecycled()) old.recycle();
     }
     public void stop() {
+        styleMemory = "{}";
         if (capture != null) capture.stopCapture("已停止录屏，资源已释放；重新开始须系统授权");
         else { automatic = false; unsafeFrame("已停止并废弃旧结果"); clearPreview(); }
     }

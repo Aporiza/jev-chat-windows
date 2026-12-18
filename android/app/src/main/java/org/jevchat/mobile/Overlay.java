@@ -77,13 +77,7 @@ final class Overlay implements Session.Listener {
     @Override public void changed() {
         status.setText(s.status); text.setText("说话人不确定\n" + s.text);
         pause.setText(s.paused ? "恢复自动采样" : "暂停自动采样");
-        candidates.removeAllViews();
-        if (s.reply != null) for (int i = 0; i < s.reply.candidates.size(); i++) {
-            final int index = i;
-            final Reply displayed = s.reply;
-            Ui.text(candidates, (i + 1) + ". " + s.reply.candidates.get(i));
-            Ui.button(candidates, "复制候选 " + (i + 1), v -> s.copy(index, displayed));
-        }
+        ReplyControls.render(candidates, s);
         evidence.setText(s.reply != null && s.research.condition.equals("C")
                 ? "动作：" + s.reply.actionLabel() + "；不确定：" + (s.reply.uncertain ? "是" : "模型未标记，不代表正确") + "\n逐字引用：" + s.reply.quotes + "\n" + Reply.LIMIT : "");
     }

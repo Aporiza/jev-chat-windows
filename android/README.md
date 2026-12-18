@@ -1,12 +1,14 @@
 # Jev 原生 Android（mobile-v1）
 
-**交付状态（2026-12-05）：`bf86b45` 已通过云端 APK 构建、43 项 JUnit、lint（无错误）及全部 9 项 Android 14 设备测试（无跳过）。** [成功构建及 APK 下载](https://github.com/Aporiza/jev-chat-windows/actions/runs/47499589136)；[校验值和验收范围](../docs/ANDROID_VALIDATION_2026-12-05.md)。这是可安装的 debug 开发验收包。不是微信小程序、网页或 WebView；Java + Android Views，Windows 产品实现保留。
+日常 C 模式已接入跨端协同推荐，详见[使用和验证](../docs/NATIVE_REPLY.md)。下方是早期构建记录。
+
+**历史版本（2026-12-05）：`bf86b45` 已通过云端 APK 构建、43 项 JUnit、lint（无错误）及全部 9 项 Android 14 设备测试（无跳过）。** [成功构建及 APK 下载](https://github.com/Aporiza/jev-chat-windows/actions/runs/47499589136)；[校验值和验收范围](../docs/ANDROID_VALIDATION_2026-12-05.md)。这是可安装的 debug 开发验收包。不是微信小程序、网页或 WebView；Java + Android Views，Windows 产品实现保留。
 
 ## 构建与 APK
 
 工程位于仓库的 `android/` 目录。推送 `codex/android-mobile` 后，[Android 工作流](../.github/workflows/android.yml) 自动运行，也支持 `workflow_dispatch`。安装者直接下载 APK，无需在手机或本机编译。
 
-固定环境：Ubuntu、JDK 17、Gradle 8.9、AGP 8.7.3、compile/target SDK 35、min SDK 26。CI 使用 `gradle/actions/setup-gradle` 安装指定版本，**没有 Gradle wrapper，不能运行 `./gradlew`**。CI 工作区根目录运行：
+构建环境包括 Ubuntu、Python 3.11、Chaquopy 16.1、JDK 17、Gradle 8.9、AGP 8.7.3、compile/target SDK 35、min SDK 26。CI 使用 `gradle/actions/setup-gradle` 安装指定版本，**没有 Gradle wrapper，不能运行 `./gradlew`**。CI 工作区根目录运行：
 
 ```sh
 gradle -p "$GITHUB_WORKSPACE/android" --no-daemon --stacktrace --continue \

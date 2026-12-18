@@ -35,7 +35,9 @@ public final class ModelClient {
             if (c != null) canceller.execute(c::disconnect);
         }
     }
-    public boolean request(SettingsStore settings, String input, String goal, String tone, Handler main, Callback cb) {
+    public boolean request(android.content.Context context, SettingsStore settings, String input,
+                           String goal, String tone, NativeAdvisor.Plan plan, String memory,
+                           Handler main, Callback cb) {
         if (!active.compareAndSet(false, true)) return false;
         Job job = new Job(); current = job;
         worker.execute(() -> {
@@ -50,10 +52,12 @@ public final class ModelClient {
                 if (key.isEmpty()) throw new IllegalArgumentException();
                 Map<String, Object> payload = new LinkedHashMap<>();
                 payload.put("model", model);
-                payload.put("messages", Arrays.asList(message("system", Reply.SYSTEM),
+                payload.put("messages", Arrays.asList(message("system", plan == null ? Reply.SYSTEM : plan.prompt),
                         message("user", StrictJson.write(messageData(input, goal, tone)))));
                 payload.put("response_format", java.util.Collections.singletonMap("type", "json_object"));
-                byte[] bytes = StrictJson.write(payload).getBytes(StandardCharsets.UTF_8);
+                String serialized = StrictJson.write(payload);
+                if (serialized.contains(key)) throw new IllegalArgumentException();
+                byte[] bytes = serialized.getBytes(StandardCharsets.UTF_8);
                 HttpsURLConnection c = (HttpsURLConnection) new URL(endpoint).openConnection(); job.connection = c;
                 c.setInstanceFollowRedirects(false); c.setConnectTimeout(12000); c.setReadTimeout(25000);
                 c.setRequestMethod("POST"); c.setDoOutput(true);
@@ -79,7 +83,10 @@ public final class ModelClient {
                 Map<?, ?> first = (Map<?, ?>) ((List<?>) response.get("choices")).get(0);
                 Map<?, ?> message = (Map<?, ?>) first.get("message");
                 error = "模型 JSON 或引用校验失败；未显示未经核验的候选";
-                reply = Reply.parse((String) message.get("content"), input);
+                String content = (String) message.get("content");
+                if (content == null || content.contains(key) || job.cancelled) throw new IllegalArgumentException();
+                reply = plan == null ? Reply.parse(content, input)
+                        : NativeAdvisor.finish(context, input, plan, content, memory);
             } catch (Exception ignored) {
                 // Never print exceptions: provider bodies, URLs and keys are sensitive.
             } finally {
