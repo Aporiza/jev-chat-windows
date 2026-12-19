@@ -1,4 +1,5 @@
 """Regression cases from the cross-client review. All messages are synthetic."""
+
 import json
 import unittest
 
@@ -26,27 +27,38 @@ class ConversationReviewTests(unittest.TestCase):
         ]:
             with self.subTest(message=message):
                 self.assertEqual(inspect_context(message)['boundary'], expected)
-                self.assertEqual(native.plan(message)['status']=='boundary', expected)
+                self.assertEqual(native.plan(message)['status'] == 'boundary', expected)
 
     def test_target_without_new_turn_must_not_reopen_a_replied_request(self):
-        rows = [('her', '明天一起去吗？', '小甲'), ('me','已经答应了',None), ('her','活动取消了','小乙')]
+        rows = [
+            ('her', '明天一起去吗？', '小甲'),
+            ('me', '已经答应了', None),
+            ('her', '活动取消了', '小乙'),
+        ]
         self.assertEqual(native.plan(native.transcript(rows, 8, '小甲'))['status'], 'wait')
-        rows = [('her','替我值班好吗？','小甲'), ('her','晚安','小乙')]
+        rows = [('her', '替我值班好吗？', '小甲'), ('her', '晚安', '小乙')]
         self.assertEqual(native.plan(native.transcript(rows, 8, '小乙'))['status'], 'ready')
         for keep in (0, -1, True):
             with self.assertRaises(ValueError):
                 native.transcript(rows, keep, None)
 
     def test_group_prompts_never_borrow_my_answer_to_another_contact(self):
-        rows = [('her', '今天能替我值班吗？', '乙'), ('me', '我下午三点得走', None),
-                ('her', '明天能帮我搬家吗？', '甲')]
+        rows = [
+            ('her', '今天能替我值班吗？', '乙'),
+            ('me', '我下午三点得走', None),
+            ('her', '明天能帮我搬家吗？', '甲'),
+        ]
         self.assertEqual(native.transcript(rows, 8, '甲'), '甲：明天能帮我搬家吗？')
         rows.extend([('me', '我下午四点得走', None), ('her', '那最晚几点？', '甲')])
         self.assertEqual(inspect_context(native.transcript(rows, 8, '甲'))['deadline'], 960)
 
     def test_weekday_before_a_time_or_count(self):
-        for text, fact in [('周五八点见', '八点'), ('周三15:00开会', '15:00'), ('周四三个人参加', '三个')]:
-            self.assertIn('对方：'+fact, inspect_context(text)['facts'])
+        for text, fact in [
+            ('周五八点见', '八点'),
+            ('周三15:00开会', '15:00'),
+            ('周四三个人参加', '三个'),
+        ]:
+            self.assertIn('对方：' + fact, inspect_context(text)['facts'])
 
     def test_clarification_about_arrival_and_receipt(self):
         for text in ('我来得及吗？', '我会收到通知吗？'):
@@ -57,8 +69,10 @@ class ConversationReviewTests(unittest.TestCase):
         for intent in ('decline', 'auto', 'clarify'):
             with self.subTest(intent=intent):
                 self.assertFalse(rank(msg, ['我来值班可以吗？', '我答应你好吗？'], intent)['allowed'])
-        self.assertEqual(rank(msg, ['几点开始？','我没法去，你问问小李好吗？'], 'decline')['allowed'],
-                         ['我没法去，你问问小李好吗？'])
+        self.assertEqual(
+            rank(msg, ['几点开始？', '我没法去，你问问小李好吗？'], 'decline')['allowed'],
+            ['我没法去，你问问小李好吗？'],
+        )
         self.assertTrue(rank(msg, ['是要我来值班吗？'], 'clarify')['allowed'])
 
     def test_invalid_quote_types_raise_a_consistent_validation_error(self):
@@ -68,8 +82,14 @@ class ConversationReviewTests(unittest.TestCase):
                 native.finish('资料发你了', '', None, raw, '{}')
 
     def test_clarification_action_only_displays_clarifications(self):
-        raw = json.dumps(dict(action='clarify', uncertain=False, quotes=['资料'],
-                              candidates=['我答应你', '指的是哪一份？']))
+        raw = json.dumps(
+            dict(
+                action='clarify',
+                uncertain=False,
+                quotes=['资料'],
+                candidates=['我答应你', '指的是哪一份？'],
+            )
+        )
         result = native.finish('资料发你了', '', None, raw, '{}')
         self.assertEqual(result['candidates'], ['指的是哪一份？'])
         self.assertTrue(result['uncertain'])
@@ -94,7 +114,7 @@ class ConversationReviewTests(unittest.TestCase):
 
     def test_approximate_deadline_is_not_a_firm_cutoff(self):
         for msg in ['大约下午三点得走', '预计15:30要走', '下午三点左右得走', '最晚到下午四点左右']:
-            self.assertIsNone(inspect_context('我：'+msg)['deadline'], msg)
+            self.assertIsNone(inspect_context('我：' + msg)['deadline'], msg)
         self.assertEqual(inspect_context('我：下午三点得走')['deadline'], 900)
 
     def test_clock_does_not_absorb_following_quantities(self):
@@ -107,8 +127,8 @@ class ConversationReviewTests(unittest.TestCase):
         self.assertIsNone(analyze(message).calc)
         self.assertFalse(rank(message, ['电影八点五十开始', '电影九点开始'])['reply'])
         self.assertTrue(rank(message, ['电影时间能再确认一下吗？'])['reply'])
-        for question in ('几点到？','最晚几点到？'):
-            self.assertEqual(analyze('电影20:00开场，需提前二十分钟到，'+question).calc.value, 1180)
+        for question in ('几点到？', '最晚几点到？'):
+            self.assertEqual(analyze('电影20:00开场，需提前二十分钟到，' + question).calc.value, 1180)
 
     def test_unspecified_period_is_not_a_confirmed_morning_or_evening(self):
         result = rank('会议九点开始', ['上午九点开始', '晚上九点开始', '九点开始'])
@@ -137,8 +157,8 @@ class SyntheticReviewMatrix(unittest.TestCase):
             (request, "wait", None, "没问题", False),
         ]
         for text, intent, minutes, draft, eligible in cases:
-            with self.subTest(draft=draft,intent=intent):
-                result = rank(text, [draft], intent, minutes, dict(brief=1,warm=1,formal=1))
+            with self.subTest(draft=draft, intent=intent):
+                result = rank(text, [draft], intent, minutes, dict(brief=1, warm=1, formal=1))
                 self.assertEqual(bool(result['allowed']), eligible)
 
     def test_contact_requests(self):
@@ -152,14 +172,14 @@ class SyntheticReviewMatrix(unittest.TestCase):
         ]:
             with self.subTest(text=text):
                 self.assertEqual(inspect_context(text)['boundary'], stop)
-                self.assertEqual(native.plan(text)['status']=='boundary', stop)
+                self.assertEqual(native.plan(text)['status'] == 'boundary', stop)
 
     def test_revised_times(self):
         proposal = "我：14:00见吗？；甲：推迟到15:00"
         for text, draft, eligible in [
             (proposal, "14:00见", False),
-            (proposal+"左右", "14:00见", False),
-            ("甲：早餐08:00；"+proposal+"左右", "14:00见", False),
+            (proposal + "左右", "14:00见", False),
+            ("甲：早餐08:00；" + proposal + "左右", "14:00见", False),
             ("我：18:00得走；甲：预计15:00到", "15:00准时到", False),
             ("甲：例会14:00；甲：例会改至15:00", "14:00见", False),
             ("甲：例会14:00；甲：例会改到15:00", "14:00见", False),
