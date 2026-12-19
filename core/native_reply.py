@@ -159,7 +159,10 @@ def finish(message, intent, reserve, raw, memory, sanitize=None):
             message, drafts, actual, reserve, profile.get('weights'), profile.get('favored')
         )
         selected = [drafts[i] for i in result['order']]
-        reason = list(dict.fromkeys(result['proof'][:2] + result['reasons'][:2]))
+        priority = [s for s in result['proof'] if s.startswith(('本轮依据', '本机计算'))]
+        if proof.unclear:
+            priority.insert(0, proof.unclear)
+        reason = list(dict.fromkeys((priority + result['proof'])[:2] + result['reasons'][:2]))
     else:
         selected, reason = [], []
     blocked = len(r['candidates']) - len(selected)
@@ -182,7 +185,8 @@ def finish(message, intent, reserve, raw, memory, sanitize=None):
 def prefer(memory, scope, text, strategy):
     """Only an explicit style vote changes this session's aggregate. Never store text."""
     if strategy not in STRATEGIES or not re.fullmatch(
-        r'(?:auto|accept|decline|clarify)/(?:social|shortcode|nearby|suggest|care|facts|general)', scope
+        r'(?:auto|accept|decline|clarify)/(?:social|shortcode|nearby|suggest|care|facts|general)',
+        scope,
     ):
         raise ValueError('无效反馈')
     profiles = json.loads(memory)

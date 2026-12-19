@@ -17,32 +17,39 @@ final class ReplyControls {
         box.setTag(displayed);
         box.removeAllViews();
         if (displayed != null) {
-            Ui.text(box, "这次想怎么回？仅本轮有效");
+            LinearLayout decision = Ui.card(box, "先确认意图 · 仅本轮有效", true);
             Spinner reserve = new Spinner(box.getContext());
             if (displayed.deadline >= 0) {
                 List<String> labels = new ArrayList<>();
                 labels.add("接受时 · 未确认预留时间");
                 for (int m = 0; m <= 30 && m <= displayed.deadline; m += 10) labels.add("预留 " + m + " 分钟");
                 reserve.setAdapter(new ArrayAdapter<>(box.getContext(), android.R.layout.simple_spinner_dropdown_item, labels));
-                box.addView(reserve);
+                decision.addView(reserve);
             }
-            Ui.button(box, "接受", v -> {
+            LinearLayout primary = Ui.actions(decision);
+            Ui.button(primary, "接受", v -> {
                 int index = reserve.getSelectedItemPosition();
                 s.decide(displayed, "accept", index <= 0 ? -1 : (index - 1) * 10);
             });
-            Ui.button(box, "婉拒", v -> s.decide(displayed, "decline", -1));
-            Ui.button(box, "先问清楚", v -> s.decide(displayed, "clarify", -1));
-            Ui.button(box, "暂不回复", v -> s.decide(displayed, "wait", -1));
+            Ui.button(primary, "婉拒", v -> s.decide(displayed, "decline", -1));
+            LinearLayout secondary = Ui.actions(decision);
+            Ui.button(secondary, "先问清楚", v -> s.decide(displayed, "clarify", -1));
+            Ui.button(secondary, "暂不回复", v -> s.decide(displayed, "wait", -1));
         }
         final Reply r = s.reply;
         if (r == null) return;
-        if (!r.note.isEmpty()) Ui.text(box, r.note);
+        if (!r.note.isEmpty()) {
+            String summary = r.uncertain ? "需要核对" : "本轮依据";
+            Ui.text(Ui.card(box, summary + " · " + r.candidates.size() + " 条候选", r.uncertain), r.note);
+        }
         for (int i = 0; i < r.candidates.size(); i++) {
             final int index = i;
-            String title = i == 0 && !r.scope.isEmpty() && !r.uncertain ? "推荐 · " : (i + 1) + ". ";
-            Ui.text(box, title + r.candidates.get(i));
-            Ui.button(box, "复制候选 " + (i + 1), v -> s.copy(index, r));
-            if (!s.voted && !r.scope.isEmpty()) Ui.button(box, "更像我 · " + (i + 1), v -> s.vote(r, index));
+            boolean primary = i == 0 && !r.scope.isEmpty() && !r.uncertain;
+            LinearLayout card = Ui.card(box, primary ? "首选回复" : "候选 " + (i + 1), false);
+            Ui.text(card, r.candidates.get(i)).setTextSize(18);
+            LinearLayout actions = Ui.actions(card);
+            Ui.button(actions, "复制候选 " + (i + 1), v -> s.copy(index, r));
+            if (!s.voted && !r.scope.isEmpty()) Ui.button(actions, "更像我 · " + (i + 1), v -> s.vote(r, index));
         }
         if (!r.scope.isEmpty()) Ui.button(box, "清除本次偏好", v -> s.forgetStyle());
     }

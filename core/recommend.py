@@ -41,7 +41,7 @@ _STOP = re.compile(
 _REQUEST = re.compile(
     r'(?<!我)(?:帮我|替我|帮忙|帮个忙|麻烦你|拜托你)|能否|能不能|可不可以|'
     r'(?:你|咱们|我们)(?:方便|有空|可以|愿意)|(?:方便|有空|可以|愿意).{0,14}(?:吗|么|[？?])|'
-    r'行不行|行吗|好吗|能来|能去|能保证|承诺|答应|要不要|'
+    r'愿不愿意|方不方便|行不行|行吗|好吗|能来|能去|能保证|承诺|答应|要不要|'
     r'(?:你|谁)能|能.{0,16}(?:吗|么|不[？?]?$)|一起.{0,16}(?:吗|不|吧|[？?])|'
     r'约个|约在|来不来|去不去|参加吗|见(?:面)?(?:吧|吗|[？?])|请你|你来负责|你定一个'
 )
@@ -149,7 +149,9 @@ def _facts(text):
     # Mask weekdays without changing offsets, otherwise 三七 is read as one numeral.
     without_days = _DAY.sub(lambda m: ' ' * len(m[0]), text)
     for match in _CLOCK.finditer(without_days):
-        if match[0].strip() == '一点' and re.match(r'点|儿|都|也|东西|时间|小事', text[match.end() :]):
+        if match[0].strip() == '一点' and re.match(
+            r'点|儿|都|也|东西|时间|小事', text[match.end() :]
+        ):
             continue
         if end < 0 or not re.fullmatch(r'\s*(?:到|至|[-—~～])\s*', text[end : match.start()]):
             period = None
@@ -201,7 +203,9 @@ def _negated(fact):
     ):
         return True
     return bool(
-        re.search(r'(?:不是|不用|并非|不要|别|不选|不在|不能到|不去|不再是|不需要)\s*$', fact.before)
+        re.search(
+            r'(?:不是|不用|并非|不要|别|不选|不在|不能到|不去|不再是|不需要)\s*$', fact.before
+        )
         or re.match(
             r'(?:我)?(?:不行|不成|没空|不可以|不去|不方便|来不及|不对|不够|不合适|不能|没法|取消|不用|不必|不需要)',
             fact.after,
@@ -250,7 +254,9 @@ def _deadline(turns):
             if clock.ambiguous:
                 if window is None:
                     return None
-                options = [v for v in (value % 720, value % 720 + 720) if window[0] <= v <= window[1]]
+                options = [
+                    v for v in (value % 720, value % 720 + 720) if window[0] <= v <= window[1]
+                ]
                 if len(options) != 1:
                     return None
                 value = options[0]
@@ -262,11 +268,21 @@ def _context(message):
     turns = [(name, text, _facts(text)) for name, text in _turns(message)]
     others = [text for name, text, _ in turns if name not in ('我', 'me', '本人')]
     boundary = any(_boundary(text) for text in others)
+    # A completed exchange followed by thanks must not reopen an old request.
+    active = others
+    if turns and re.fullmatch(
+        r'(?:好的?|嗯嗯?|好嘞|收到|辛苦(?:你)?了?|谢谢(?:你)?|多谢|感谢)[呀啊啦哦哈~～！!。]*',
+        turns[-1][1],
+    ):
+        last_self = max(
+            (i for i, (name, _, _) in enumerate(turns) if name in ('我', 'me', '本人')), default=-1
+        )
+        active = [t for _, t, _ in turns[last_self + 1 :]]
     ask = not boundary and any(
         _REQUEST.search(t)
         and not _REPORT.search(t)
         and not re.search(r'我(?:可以|能|来)帮你|不用帮我', t)
-        for t in others
+        for t in active
     )
     anchors = [f for _, _, facts in turns for f in facts if not _negated(f)]
     sources = [name + '：' + f.raw for name, _, facts in turns for f in facts]
@@ -319,7 +335,9 @@ def _conflict(facts, anchors, deadline, reserve, verified=()):
         # A question in the next clause does not qualify an earlier assertion.
         left = re.split(r'[，,。；;！？!?]', fact.before)[-1]
         right = re.split(r'[，,。；;！!]', fact.after, maxsplit=1)[0]
-        question = bool(_QUESTION.search(left + right) or re.search(r'改到|改成|换到|不如|建议', left))
+        question = bool(
+            _QUESTION.search(left + right) or re.search(r'改到|改成|换到|不如|建议', left)
+        )
         if fact.kind == '时间':
             value = None if fact.ambiguous else fact.value
             if value is None and deadline is not None and fact.value < 720:
@@ -344,7 +362,9 @@ def _conflict(facts, anchors, deadline, reserve, verified=()):
             if clocks and not fact.ambiguous and all(c.ambiguous for c in clocks):
                 return '原文没有说明上午或下午，需先确认时段'
             if unique_time and not _same_time(fact, clocks[0]):
-                if not re.search(r'提前|出发|闹钟|路上|改到|改成|不如|建议', fact.before + fact.after):
+                if not re.search(
+                    r'提前|出发|闹钟|路上|改到|改成|不如|建议', fact.before + fact.after
+                ):
                     return '回复中的时间与对话明确时间不符'
         elif not question and fact not in verified:
             known = known_values.get(fact.kind, set())
@@ -379,7 +399,9 @@ def _features(text):
     warm = len(
         re.findall(r'谢谢|多谢|辛苦|麻烦|抱歉|不好意思|没关系|别担心|啦|呀|哦|哒|哈|～|😊|❤️', text)
     )
-    formal = len(re.findall(r'您|请|感谢|烦请|届时|劳烦|敬请|知悉|安排|确认|收到|准时|非常|抱歉', text))
+    formal = len(
+        re.findall(r'您|请|感谢|烦请|届时|劳烦|敬请|知悉|安排|确认|收到|准时|非常|抱歉', text)
+    )
     casual = len(re.findall(r'啦|呀|哈|哒|嘿|好嘞|行啊|嗯|哦|～', text))
     return dict(
         brief=_clip((16 - length) / 14),
@@ -437,7 +459,8 @@ def _assess(text, context, anchors, other, intent, reserve, prefs, proof, cue):
         accept
         or decline
         or not (
-            question or re.search(r'请.{0,8}(?:提供|补充|说明|告知)|麻烦.{0,8}(?:告知|确认|说下)', text)
+            question
+            or re.search(r'请.{0,8}(?:提供|补充|说明|告知)|麻烦.{0,8}(?:告知|确认|说下)', text)
         )
     ):
         return '尚需澄清，不应替你作决定'
@@ -499,7 +522,9 @@ def _assess(text, context, anchors, other, intent, reserve, prefs, proof, cue):
     return (level, relevance, score + fit), text, reasons, features
 
 
-def rank(message, candidates, intent='auto', reserve=None, prefs=None, *, verify=True, preferred=()):
+def rank(
+    message, candidates, intent='auto', reserve=None, prefs=None, *, verify=True, preferred=()
+):
     """硬约束先于偏好；同分保留输入顺序。None 表示尚未确认预留时间。"""
     if intent not in ('auto', 'accept', 'decline', 'clarify', 'wait'):
         raise ValueError('无效意图')
@@ -536,7 +561,9 @@ def rank(message, candidates, intent='auto', reserve=None, prefs=None, *, verify
         elif _DIRECTIVE.search(text):
             blocked.append('候选含有与聊天无关的指令')
         else:
-            assessment = _assess(text, context, anchors, other, intent, reserve, weights, proof, cue)
+            assessment = _assess(
+                text, context, anchors, other, intent, reserve, weights, proof, cue
+            )
             if isinstance(assessment, str):
                 blocked.append(assessment)
             else:
@@ -577,7 +604,11 @@ def learn(prefs, features, stars, tags):
         gain += 0.08
     if '像我说的' in tags:
         gain += 0.12
-    adjustments = {'brief': ('太啰嗦', 0.25), 'warm': ('语气生硬', 0.25), 'formal': ('太正式', -0.25)}
+    adjustments = {
+        'brief': ('太啰嗦', 0.25),
+        'warm': ('语气生硬', 0.25),
+        'formal': ('太正式', -0.25),
+    }
     for axis, (tag, step) in adjustments.items():
         delta = step if tag in tags else gain * observed[axis]
         result[axis] = _clip(result[axis] + delta)

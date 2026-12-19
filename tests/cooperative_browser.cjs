@@ -17,7 +17,13 @@ async function save(p){
 }
 async function run(){
  const [a,g]=await new Promise((ok,fail)=>{
-  child.stdout.once('data',b=>ok(String(b).trim().split(' ')));
+  // Python -u may flush the two ports in separate writes.
+  const lines=require('node:readline').createInterface({input:child.stdout});
+  lines.once('line',line=>{
+   lines.close();
+   if(!/^\d+ \d+$/.test(line))return fail(Error('invalid browser fixture ports'));
+   ok(line.split(' '));
+  });
   child.once('exit',()=>fail(Error('test service failed')));
  });
  const browser=await chromium.launch({channel:'chrome',headless:true});
@@ -74,6 +80,12 @@ async function run(){
   await l.fill('#note','只评价首选');
   await l.fill('#rewrite','针对首选的改写');
   await l.check('#keep');
+  assert.ok(await l.isVisible('#contextBrief'));
+  await l.setViewportSize({width:375,height:845});
+  assert.ok(await l.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
+  await l.setViewportSize({width:1140,height:940});
+  await l.click('#contextBrief button');
+  assert.ok(await l.isVisible('#evidence'));
   const alternate=l.locator('.candidate .pick').last();
   await alternate.click();await l.click('#no');
   assert.equal(await l.inputValue('#rewrite'),'针对首选的改写');
@@ -121,7 +133,7 @@ async function run(){
   await r.waitForFunction(()=>document.activeElement?.parentElement?.id==='intents');
   await r.click('#intents [data-v=accept]');
   await r.click('#generate');await r.waitForSelector('.candidate');
-  assert.ok(await r.isHidden('#decision'));assert.equal(calls,1);assert.ok(await r.isHidden('#copy'));assert.ok(await r.isHidden('#explain'));
+  assert.ok(await r.isHidden('#decision'));assert.equal(calls,1);assert.ok(await r.isHidden('#copy'));assert.ok(await r.isHidden('#explain'));assert.ok(await r.isHidden('#contextBrief'));
   assert.equal(await r.locator('.candidate').count(),2);
   await r.locator('#stars button').first().click();
   for(const c of await r.locator('.candidate').all()){

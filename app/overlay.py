@@ -1532,9 +1532,20 @@ class Overlay:
                         self.bufferBox.addItem("接受时预留 %d 分钟" % minutes, userData=minutes)
                 self.bufferBox.setCurrentIndex(0)
             self.empty.hide()
-            self.tension.setText("本地核对")
+            needs_check = choose or data.get("uncertain") or not self.cands
+            ink, background = ("#854507", "#fff0d5") if needs_check else ("#15634c", "#dff4ea")
+            badge = "等你决定" if choose else "需要核对" if needs_check else "本机已筛选"
+            bind(self.tension, badge)
+            qss = f"BodyLabel {{color:{ink}; background:{background}; border-radius:8px; padding:4px 9px;}}"
+            setCustomStyleSheet(self.tension, qss, qss)
+            detail = "本轮意图" if choose else "推荐依据"
+            if self.cands:
+                detail += f"  ·  保留 {len(self.cands)} 条"
+            if reply_to:
+                detail += f" · 回复给 {reply_to}"
+            bind(self.insightTitle, detail)
             self.summary.setText(data["note"])
-            quotes = "  /  ".join(data.get("quotes", []))
+            quotes = "\n".join("「" + q + "」" for q in data.get("quotes", []))
             self.intent.setText(("依据原文 · "+quotes+"\n请核对识别文字与回复内容。") if quotes
                                 else "选择仅对当前这条消息有效。" if choose else "")
         self.insight.setVisible(result.get("condition") not in ("A", "B"))

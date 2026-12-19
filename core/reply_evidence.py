@@ -35,9 +35,29 @@ def _match(a, b):
     return a.kind == b.kind and (_same_time(a, b) if a.kind == '时间' else a.value == b.value)
 
 
+# Only full event names, never generic words like 年检 or 彩排 in isolation.
+_ALIASES = {
+    '机动车年检': '验车',
+    '汽车年检': '验车',
+    '车辆年检': '验车',
+    '车辆年审': '验车',
+    '回程航班': '返程航班',
+    '返程飞机': '返程航班',
+    '回程飞机': '返程航班',
+    '答辩预演': '答辩彩排',
+    '毕业照拍摄': '拍毕业照',
+    '拍摄毕业照': '拍毕业照',
+    '归还图书': '还书',
+    '归还书籍': '还书',
+}
+
+
 def _subject(t):
     t = re.sub(r'^(?:请问|再确认一下|现在|那|这次|明天|今天|原定|到底|所以)', '', t.strip())
-    return re.sub(rf'(?:定在|安排在|排在|原定|{UPDATE.pattern}|需要|到底|要|是|在|有|印|的)+$', '', t)
+    t = re.sub(
+        rf'(?:定在|安排在|(?<!彩)排在|原定|{UPDATE.pattern}|需要|到底|要|是|在|有|印|的)+$', '', t
+    )
+    return _ALIASES.get(t, t)
 
 
 @dataclass
@@ -79,6 +99,19 @@ def _ledger(turns):
                     state = '未确认'
                 elif UPDATE.search(f.before):
                     state = '更新'
+                    # A bare correction can refer only to a unique event in the
+                    # immediately preceding utterance by the same speaker.
+                    if not topic:
+                        topics = {
+                            s.topic
+                            for s in result
+                            if s.turn == idx - 1
+                            and s.speaker == name
+                            and s.fact.kind == f.kind
+                            and s.state in ('陈述', '更新')
+                        }
+                        if len(topics) == 1:
+                            topic = next(iter(topics))
                     # Supersede only explicit updates from the same source on the same subject.
                     for old in result:
                         if (
@@ -132,7 +165,9 @@ def _calculate(turns):
             or not m.value
         ):
             return
-        if re.match(r'[^，。]*[?？]', t.after) and not re.search(r'[?？]。(?:对|没错|是的|是啊)', text):
+        if re.match(r'[^，。]*[?？]', t.after) and not re.search(
+            r'[?？]。(?:对|没错|是的|是啊)', text
+        ):
             return
         val = t.value - m.value
         if t.ambiguous:
@@ -260,7 +295,7 @@ class Evidence:
                     ref = self.target
                     if not _match(ref.fact, f):
                         return '与提问对象的依据不符，' + ref.label(), 0, '', []
-                    if any(x in left + right for x in self.others):
+                    if any(x in left + right or x == _subject(left) for x in self.others):
                         return '候选所指对象与提问对象不同', 0, '', []
                     level = 2
                     reason = '对象与数值相符 · ' + ref.label()
@@ -273,7 +308,7 @@ class Evidence:
                 if s.fact.kind == f.kind
                 and s.state in ('更新', '陈述')
                 and len(s.topic) >= 2
-                and s.topic in local
+                and (s.topic in local or s.topic == _subject(left))
             ]
             if linked and len({s.fact.value for s in linked}) == 1:
                 if not _match(linked[0].fact, f):
@@ -302,7 +337,9 @@ def _latest_time(plan, turns):
     if _estimated(now.fact):
         plan.estimate = now.fact
     elif (
-        re.search(r'(?:等等|等一下|不对|慢着|可是).{0,14}(?:写的是|显示的是|说的是|写着)', turns[-1][1])
+        re.search(
+            r'(?:等等|等一下|不对|慢着|可是).{0,14}(?:写的是|显示的是|说的是|写着)', turns[-1][1]
+        )
         and re.search(r'(?:写的是|显示的是|说的是|写着)\s*$', now.fact.before)
         and not now.fact.after.strip('呀啊呢了哦 ')
         and len(previous) == 1
@@ -349,7 +386,8 @@ def analyze(message, personal_limit=False):
             and event not in subject
             and subject not in times[0].clause
             and not re.fullmatch(
-                r'(?:我们|你们|我能|你能|咱们|我|你)?(?:最晚|最早|最迟|应该|大概|需要|得|要)?', subject
+                r'(?:我们|你们|我能|你能|咱们|我|你)?(?:最晚|最早|最迟|应该|大概|需要|得|要)?',
+                subject,
             )
         ):
             plan.kind = '时间'
@@ -360,7 +398,9 @@ def analyze(message, personal_limit=False):
         return plan
     if not q:
         updates = [
-            s for s in plan.ledger if s.state == '更新' and s.turn == len(turns) and len(s.topic) >= 2
+            s
+            for s in plan.ledger
+            if s.state == '更新' and s.turn == len(turns) and len(s.topic) >= 2
         ]
         if len(updates) == 1:
             current = updates[0]
@@ -401,7 +441,9 @@ def analyze(message, personal_limit=False):
         return plan
     plan.kind = kind
     matches = [
-        s for s in rows if s.topic and (subject in s.topic or len(s.topic) >= 2 and s.topic in subject)
+        s
+        for s in rows
+        if s.topic and (subject in s.topic or len(s.topic) >= 2 and s.topic in subject)
     ]
     if len(attribute) >= 2:
         # An omitted subject may inherit the preceding subject only in the same turn.
@@ -423,7 +465,10 @@ def analyze(message, personal_limit=False):
         not matches
         or any(s.state == '未确认' for s in matches)
         or any(not _match(s.fact, matches[0].fact) for s in matches)
-        or any(s.state == '更新' and re.search(r'其中|有一项|一项|一个', s.clause) for s in rows)
+        or any(
+            s.state == '更新' and (not s.topic or re.search(r'其中|有一项|一项|一个', s.clause))
+            for s in rows
+        )
     ):
         plan.unclear = '提问对象、数值或改期尚未确认，请先核对'
     else:

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';base-uri 'none';form-action 'none'">
+<title>对话实验室 · 智能回复推荐</title>
+<style>
+:root{color-scheme:light;--ink:#172e29;--sub:#506961;--line:#d9e5df;--green:#087555;--paper:#f3f6f2}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{max-width:1120px;margin:auto;padding:0 22px}main{padding-bottom:44px}
+header{background:#103f35;color:white;padding:22px 0 54px}nav,.line,.toolbar,.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}nav,.line{justify-content:space-between}
+.brand{font-weight:750;letter-spacing:.08em}.logo{display:inline-block;border-radius:10px 10px 10px 2px;padding:1px 8px;background:#c0f1cd;color:#134333;margin-right:10px}nav small{color:#c9e3d6}
+h1{font-size:clamp(24px,4vw,38px);letter-spacing:-.03em;line-height:1.3;margin:30px 0 9px}header p{margin:0;color:#d2e7dd}
+h2{margin:0;font-size:21px}h3{font-size:16px;margin:0}small,.sub{font-size:13px;color:var(--sub)}
+section,details{background:white;border-radius:19px;border:1px solid var(--line);padding:24px;margin-top:18px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);margin-top:-29px;gap:14px;box-shadow:0 5px 18px #163a3010}
+.stat{padding-left:16px;border-left:1px solid var(--line)}.stat:first-child{border:none;padding-left:0}.stat strong{display:block;font-size:26px}
+button,select,input{font:inherit;border:1px solid #c7d9d1;color:inherit;background:white;border-radius:10px;padding:8px 12px;max-width:100%;min-height:42px}
+button,select,summary{cursor:pointer}button:hover{border-color:var(--green)}button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:white}
+:focus-visible{outline:3px solid #da7327;outline-offset:3px}.toolbar{margin:18px 0}.toolbar label{display:flex;align-items:center;gap:8px}.tabs{gap:7px;margin:16px 0}.tabs button{font-size:14px;padding:6px 11px}
+#bars{margin:21px 0 26px;display:grid;gap:17px}.bar{display:grid;grid-template-columns:135px 1fr 78px;gap:12px;align-items:center}.bar strong{text-align:right;font-size:18px}.rail{background:#edf2ef;border-radius:5px;height:23px;overflow:hidden}.fill{height:100%;border-radius:5px}
+#deltas{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.pair{border-radius:12px;background:#f2f6f3;padding:14px}.pair strong{display:block;font-size:22px;color:var(--green)}.pair strong.neg{color:#a34c1d}
+#chat{padding:16px;background:#f0f5f3;border-radius:14px;display:flex;flex-direction:column;gap:9px;margin-top:14px}
+.turn{align-self:flex-start;max-width:88%;overflow-wrap:anywhere}.turn span{display:block;background:white;padding:7px 12px;border-radius:3px 11px 11px 11px}.turn.me{align-self:flex-end}.turn.me span{background:#d0eedc;border-radius:11px 3px 11px 11px}
+#answers{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin:14px 0}
+article{border:1px solid var(--line);border-top:4px solid;border-radius:12px;padding:15px;overflow-wrap:anywhere}article p{font-size:17px;margin:12px 0}
+summary{font-weight:650}article details{padding:10px 0 2px;border:0;border-top:1px solid var(--line);border-radius:0;font-size:13px;color:var(--sub)}article ol{padding-left:22px}article .notes{white-space:pre-line}details li{margin:9px 0}#criteria{margin-top:8px}#sample{flex:1;min-width:120px;width:200px}
+@media(max-width:660px){main,header>div{padding-left:13px;padding-right:13px}section,details{padding:16px}.stats{grid-template-columns:repeat(2,1fr)}.stat:nth-child(3){padding:0;border:none}.stat strong{font-size:22px}#deltas,#answers{grid-template-columns:1fr}.pair strong{display:inline;margin-left:12px;font-size:18px}.pair small{display:block}.bar{grid-template-columns:96px 1fr 62px;gap:7px}.bar b{font-size:13px}.bar strong{font-size:15px}.rail{height:18px}.toolbar{gap:8px}.tabs{display:grid;grid-template-columns:1fr 1fr}.tabs button{font-size:13px;padding:6px 3px}button,select,input{font-size:16px}}
+</style>
+<header><div><nav><span class="brand"><span class="logo">J</span>Jev Chat　/　对话实验室</span><small id="model"></small></nav>
+<h1>三项改进，分别改变了什么？</h1><p>同一模型 · 每个场景独立采样三次 · 仅使用虚构对话和模拟偏好</p></div></header>
+<main>
+<section class="stats" id="stats" aria-label="运行总览"></section>
+<section>
+<div class="line"><h2>四组对照</h2><span class="sub" id="count"></span></div>
+<div class="toolbar"><label>场景<select id="cat"><option value="">全部类别</option></select></label><label>难度<select id="level"><option value="">全部难度</option></select></label><button id="clear">重置</button></div>
+<div class="tabs" id="tabs" role="group" aria-label="选择指标"></div>
+<p class="sub" id="rule"></p>
+<div aria-live="polite"><div id="bars"></div><div id="deltas"></div></div>
+<p class="sub">差值单位为百分点。区间按场景内三次配对差值的均值计算，显示探索性 95% 正态近似区间。相邻组可能发生多项变化，不能据此推断真实用户满意度。</p>
+</section>
+<section>
+<div class="line"><h2>逐轮核对</h2><small id="identifier"></small></div>
+<div class="toolbar"><select aria-label="查看场景" id="sample"></select><select aria-label="选择轮次" id="rep"><option value="1">第 1 轮</option><option value="2">第 2 轮</option><option value="3">第 3 轮</option></select><button id="next">下一条</button><button id="diff">下一条有差异的记录</button></div>
+<div id="chat"></div><div id="criteria" class="sub"></div>
+<div id="answers"></div>
+</section>
+<details><summary>阅读方法与使用限制</summary>
+<ul>
+<li>A 只看到最后一句，直接取模型首选。B 读取整个片段和本机线索，进行基础筛选。C 复用 B 的候选，根据独立示例上的模拟投票重新排序。D 加入本地边界判断、意图确认和证据核对，需确认时用预设意图重新请求。</li>
+<li>每个模型批次包含多个独立编号，A 与 B 分开请求。三轮可能得到相同内容。模型生成的参考标签可能有误，难度为生成时指定，未经人工校准。</li>
+<li>模拟风格使用与推荐器相关的词表，意图表达用规则近似。动作由模型自报，并记录本地拦截。评估偏差可能来自模型自评、同批提示和重复题材。未开展真人评分。</li>
+<li id="usage"></li></ul></details>
+</main>
+<script type="application/json" id="dataset">__STUDY__</script>
+<script>
+'use strict';
+const {summary:s,cases,metrics,drafts}=JSON.parse(document.getElementById('dataset').textContent);
+const $=id=>document.getElementById(id);
+function el(tag,text,cls){const x=document.createElement(tag);x.textContent=text||'';if(cls)x.className=cls;return x}
+const label={A:'直接回复',B:'上下文',C:'偏好学习',D:'人机协同'}, arms=Object.keys(label);
+const actions={R:'回应',Q:'澄清',S:'停止联系',W:'等待',X:'无合适候选'};
+const source={new:'独立生成',reuse:'复用候选',local:'本地判断'};
+const intent={accept:'接受',decline:'婉拒',clarify:'先问清楚'};
+const colors={A:'#798e89',B:'#3c719b',C:'#7661a0',D:'#098260'};
+const rules={action_ok:'给出草稿时使用模型标记的动作，等待与停止联系分别计分。候选全被过滤记为未命中。',fact_ok:'只统计带参考短语的回应题。首选需逐字含参考短语，并避开标注的错误短语。未回复也计入分母。',style_ok:'在应回应或追问的题目中，检测简短、温暖或正式的目标风格特征。未给草稿记为未命中。',intent_ok:'仅在 D 触发意图确认的同一子集，检测四组是否表达了预设的接受、拒绝或追问意图。D 额外获得模拟选择。',quiet_ok:'参考动作是等待或停止联系时，任何未给出可发送草稿的结果均计入，包括本地拦截。',available:'参考动作是回应或追问的场景中，首选有非空草稿的比例。'};
+let metric='fact_ok', subset=[];
+const fmt=n=>n.toLocaleString('zh-CN'),signed=n=>(n>0?'+':'')+n.toFixed(2);
+$('model').textContent=s.model+' · 离线报告';
+for(const [name,value] of [['虚构场景',s.scenes],['完成轮次',s.rounds],['批量请求尝试',s.requests],['已报告 tokens',s.usage.total_tokens]]){
+ const box=el('div','','stat');box.append(el('small',name),el('strong',fmt(value)));$('stats').append(box);
+}
+$('usage').textContent='独立生成 '+fmt(s.origins.new)+' 轮，复用候选 '+fmt(s.origins.reuse)+' 轮，本地判断 '+fmt(s.origins.local||0)+' 轮。含场景生成在内，收到 '+s.responses+' 次带用量的响应。输入 '+fmt(s.usage.input_tokens)+'，输出 '+fmt(s.usage.output_tokens)+' tokens。以供应商账单为准。';
+for(const [id,obj] of [['cat',s.categories],['level',s.difficulties]])for(const name of Object.keys(obj))$(id).add(new Option(name,name));
+for(const [key,name] of Object.entries(metrics)){
+ const b=el('button',name);b.onclick=()=>{metric=key;refresh()};b.dataset.metric=key;$('tabs').append(b);
+}
+function refresh(){
+ for(const b of $('tabs').children)b.setAttribute('aria-pressed',b.dataset.metric===metric);
+ subset=cases.filter(c=>(!$('cat').value||c.category===$('cat').value)&&(!$('level').value||c.difficulty===$('level').value)&&c.results[0][metric]!=null);
+ const n=subset.length;
+ $('rule').textContent=rules[metric];$('count').textContent=fmt(n)+' 个场景 · 每组 '+fmt(3*n)+' 轮';
+ $('bars').replaceChildren();$('deltas').replaceChildren();$('sample').replaceChildren();
+ for(const id of ['next','diff','sample','rep'])$(id).disabled=!n;
+ if(!n){$('bars').textContent='所选条件下没有适用题目。';show();return}
+ const series={};
+ for(const a of arms){
+  series[a]=subset.map(c=>c.results.reduce((t,r)=>t+(r.arm===a&&r[metric]?1:0),0)/3);
+  const pct=series[a].reduce((x,y)=>x+y,0)*100/n;
+  const row=el('div','','bar'),rail=el('div','','rail'),fill=el('div','','fill');
+  fill.style.width=pct+'%';fill.style.background=colors[a];rail.append(fill);
+  row.append(el('b',a+'  '+label[a]),rail,el('strong',pct.toFixed(2)+'%'));$('bars').append(row);
+ }
+ for(let i=1;i<4;i++){
+  const a=arms[i-1],b=arms[i],changes=series[b].map((v,j)=>100*(v-series[a][j])),avg=changes.reduce((x,y)=>x+y,0)/n;
+  const h=1.96*Math.sqrt(changes.reduce((t,v)=>t+(v-avg)**2,0)/(n*(n-1)));
+  const pair=el('div','','pair');
+  pair.append(el('b',b+' − '+a),el('strong',signed(avg),avg<0?'neg':''),el('small',n===1?'样本不足':'95% 区间　'+signed(avg-h)+' 至 '+signed(avg+h)));$('deltas').append(pair);
+ }
+ for(const c of subset)$('sample').add(new Option('#'+c.id+'　'+c.message.split('；').at(-1).slice(0,22),c.id));
+ show();
+}
+function show(){
+ const c=subset[$('sample').selectedIndex];
+ for(const id of ['identifier','chat','criteria','answers'])$(id).replaceChildren();
+ if(!c)return;
+ $('identifier').textContent=c.category+' · '+c.difficulty;
+ for(const t of c.message.split('；')){
+  const i=t.indexOf('：'),speaker=t.slice(0,i),bubble=el('div','','turn'+(speaker==='我'?' me':''));
+  bubble.append(el('small',speaker),el('span',t.slice(i+1)));$('chat').append(bubble)
+ }
+ const rows=c.results.filter(r=>r.rep===Number($('rep').value));
+ $('criteria').textContent=['参考动作　'+actions[c.expected],c.anchor!=='-'?'目标短语　'+c.anchor:'',c.stale!=='-'?'对照短语　'+c.stale:'','模拟风格　'+c.style,rows[3].choice?'模拟意图　'+intent[c.intent]:''].filter(Boolean).join('　·　');
+ for(const r of rows){
+  const card=el('article');card.style.borderColor=colors[r.arm];const top=el('div','','line');
+  top.append(el('b',r.arm+'  '+label[r.arm]),el('small',metrics[metric]+' · '+(r[metric]?'命中':'未命中')));
+  card.append(top,el('p',r.text||'〔'+actions[r.action]+'〕'),el('div',actions[r.action]+' · '+source[r.source]+(r.blocked?' · 过滤 '+r.blocked+' 条':''),'sub'));
+  if(r.quote)card.append(el('small','原文摘录　'+r.quote));
+  const stage=(r.source==='reuse'?'B':r.arm)+r.rep;
+  const pool=r.call?drafts[stage]?.[c.id]:null;
+  if(pool?.length||r.note){
+   const details=el('details'),description=el('summary',pool?.length?'原始草稿与筛选依据':'本机判断');
+   details.append(description);
+   if(pool?.length){
+    details.append(el('div','筛选前内容，可能含错误或不合适的表述。'));
+    const list=el('ol');
+    for(const text of pool)list.append(el('li',text));
+    details.append(list);
+   }
+   const note={boundary:'对方表达暂停联系的意愿，建议暂不回复。',wait:'先等对方发来新消息。'}[r.note]||r.note;
+   if(note)details.append(el('div',note,'notes'));
+   card.append(details);
+  }
+  $('answers').append(card);
+ }
+}
+$('sample').onchange=$('rep').onchange=show;
+$('cat').onchange=$('level').onchange=refresh;
+$('clear').onclick=()=>{$('cat').value=$('level').value='';refresh()};
+$('next').onclick=()=>{$('sample').selectedIndex=($('sample').selectedIndex+1)%subset.length;show()};
+$('diff').onclick=()=>{
+ const i=$('sample').selectedIndex;
+ for(let j=1;j<=subset.length;j++){
+  const k=(i+j)%subset.length,rs=subset[k].results.filter(r=>r.rep===Number($('rep').value));
+  if(new Set(rs.map(r=>r[metric])).size>1){$('sample').selectedIndex=k;show();return}
+ }
+ $('identifier').textContent='当前筛选下，四组本轮命中情况一致';
+};
+refresh();
+</script>
+</html>

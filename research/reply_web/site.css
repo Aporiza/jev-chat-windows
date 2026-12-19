@@ -121,3 +121,14 @@ dialog input,dialog select,.filters select{padding:10px 12px}dialog button.icon{
 #comparison .choicesReport{border-top:1px solid var(--edge);margin-top:16px;padding-top:16px}
 #comparison .choicesReport b{font-size:15px}
 #comparison .choicesReport p{margin:7px 0;font-size:14px}
+
+#contextBrief{margin:18px 0 14px;border-radius:14px;background:#edf7f2;color:#175540;padding:14px 17px;border:1px solid #cfe6db}
+#contextBrief.check{background:#fff5df;color:#7b461f;border-color:#ebd2a7}
+#contextBrief .briefHeader{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px}
+#contextBrief .briefHeader b:before{content:'';display:inline-block;margin-right:7px;width:8px;height:8px;background:currentColor;border-radius:50%}
+#contextBrief p{font-size:15px;line-height:1.6;margin:8px 0 3px;white-space:pre-wrap;overflow-wrap:anywhere}
+#contextBrief button{color:inherit;font-size:13px;padding:6px 0;text-decoration:underline;text-underline-offset:3px}
+#candidateList .candidate{border-radius:14px;box-shadow:0 2px 4px #202e2306}
+#candidateList .candidate p{font-size:17px;line-height:1.65;overflow-wrap:anywhere}
+#candidateList button:focus-visible,#contextBrief button:focus-visible{outline:3px solid #1c7859;outline-offset:3px}
+@media(max-width:540px){#candidateList button,#contextBrief button{min-height:44px}#candidateList .actions{flex-wrap:wrap}#candidateList .candidate p{font-size:16px}}

@@ -44,7 +44,7 @@
 <div id="empty" class="art"><img src="/bird.svg" alt=""><div>等待生成回复</div><small>输入消息后，点击「生成回复」</small></div>
 <div id="loading" hidden><div class="spinner"></div>正在生成回复…<small>正在等待模型返回结果</small></div>
 <div id="failure" hidden><p id="failText" role="alert"></p><button class="outline" id="fix">检查 API 接入</button></div>
-<div id="answer" hidden><p id="reply"></p>
+<div id="answer" hidden><section id="contextBrief" aria-label="本轮核对" hidden></section><p id="reply"></p>
 <div id="choicePanel" hidden>
 <p id="choiceHint"></p><div id="candidateList"></div>
 <button class="quiet" id="reject" aria-pressed="false">都不合适</button>

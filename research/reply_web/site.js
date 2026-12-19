@@ -387,7 +387,34 @@ function renderChoices(){
  }
  syncChoices();
 }
+function showContext(r){
+ const box=$('contextBrief');
+ box.replaceChildren();
+ box.hidden=r.mode!=='assist'||r.blind;
+ if(box.hidden)return;
+ const proof=r.proof||[], concern=r.action!=='reply';
+ const heading=node('div',null,'briefHeader');
+ const led=node('b',concern?'先核对':'本轮依据');
+ const count=r.candidate_count||0;
+ const detail=count?'保留 '+(r.order?.length||0)+' / '+count+' 条':'暂无候选';
+ heading.append(led,node('span',detail));
+ const lines=[
+  ...proof.filter(s=>/本轮依据|本机计算|未确认|歧义|请先核对/.test(s)),
+  ...(r.reasons||[]),...proof,...(r.facts||[])
+ ];
+ const explanation=lines.find(Boolean)||'信息不足，发送前请先核对对话。';
+ box.classList.toggle('check',concern);
+ box.append(heading,node('p',explanation.replace(/^本轮依据 · /,'')));
+ const link=node('button','查看核对详情','quiet');
+ link.type='button';
+ link.onclick=()=>{
+  $('explain').open=true;
+  $('explain').querySelector('summary').focus();
+ };
+ box.append(link);
+}
 function present(){
+ showContext(trial);
  $('decision').hidden=true;
  const panel=trial.blind||!!trial.order?.length;
  $('reply').hidden=panel;$('choicePanel').hidden=!panel;
@@ -406,7 +433,7 @@ function present(){
  if(panel)renderChoices();
 }
 function clearScores(){selected.clear();markTags();score=0;stars(0);$('note').value='';$('keep').checked=false;$('control').value='';$('rewrite').value='';$('rememberEdit').checked=false}
-function reset(){trial=null;clearScores();lock(false);fill(null);$('reply').textContent='';$('evidence').textContent='';$('candidateList').replaceChildren()}
+function reset(){$('contextBrief').replaceChildren();$('contextBrief').hidden=true;trial=null;clearScores();lock(false);fill(null);$('reply').textContent='';$('evidence').textContent='';$('candidateList').replaceChildren()}
 $('adjust').onclick=async()=>{
  if(!trial||!await confirmAction('保留测试消息，重新核对意图或补充事实？未提交的候选和评分将清除。'))return;
  const c=currentCase,msg=trial.message,blind=trial.blind;
