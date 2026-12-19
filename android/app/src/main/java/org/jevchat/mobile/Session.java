@@ -173,11 +173,16 @@ public final class Session {
         if (paused && capturing) { status("采样已暂停，请恢复或停止录屏后使用手工模式"); return; }
         autoAttempt = text; // explicit generation also consumes automatic dedup; failures never loop
         if (planning || client.busy() || gate.busy()) { status("上一请求仍在执行或取消中，请稍后手动重试"); return; }
-        if (!research.active && research.condition.equals("C") && plan == null) {
+        // Missing credentials are a synchronous UI state, even before the local runtime starts.
+        boolean configured = settings.hasKey();
+        boolean cooperative = !research.active && research.condition.equals("C");
+        if ((!configured || !cooperative) && Reply.boundary(text)) {
+            invalidate(); reply = Reply.boundaryReply(); status("检测到明确勿扰，不生成追问或候选"); return;
+        }
+        if (!configured) { status("未配置运行时密钥；OCR 和手工操作仍可用，请到设置填写"); return; }
+        if (cooperative && plan == null) {
             prepare(auto, intent, reserve); return;
         }
-        if (plan == null && Reply.boundary(text)) { invalidate(); reply = Reply.boundaryReply(); status("检测到明确勿扰：不生成追问或回复候选"); return; }
-        if (!settings.hasKey()) { status("未配置运行时密钥；OCR 和手工操作仍可用，请到设置填写"); return; }
         long id = gate.begin(now(), research.condition, research.active, research.trial);
         if (id < 0) { status("生成至少间隔 5 秒；请稍后手动重试"); return; }
         voted = false; reply = null; generation = id;

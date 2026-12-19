@@ -134,6 +134,32 @@ public class SmokeTest {
             });
         }
     }
+    @Test public void confirmationStaysLocalAndExpiresOnManualCorrection() throws Exception {
+        new SettingsStore(context).save("https://example.invalid/v1/chat/completions",
+                "synthetic-only", "synthetic-not-a-real-api-key", false, true);
+        main(() -> {
+            session().edit("对方：明天你能替我值班吗？");
+            session().generate(false);
+        });
+        AtomicBoolean ready = new AtomicBoolean();
+        long limit = SystemClock.elapsedRealtime() + 15000;
+        while (!ready.get() && SystemClock.elapsedRealtime() < limit) {
+            main(() -> ready.set(session().decision != null));
+            if (!ready.get()) SystemClock.sleep(80);
+        }
+        assertTrue("Expected an intent decision before any provider request", ready.get());
+        main(() -> {
+            Session s = session();
+            NativeAdvisor.Plan previous = s.decision;
+            assertFalse(s.gate.busy());
+            s.edit("对方：我自己来吧");
+            assertNull(s.decision);
+            s.decide(previous, "accept", -1);
+            assertFalse(s.gate.busy());
+            assertNull(s.reply);
+            assertEquals("对方：我自己来吧", s.text);
+        });
+    }
     @Test public void settingsSaveEncryptsFakeKeyAndDestinationChangeClearsIt() throws Exception {
         SettingsStore settings = new SettingsStore(context);
         settings.save("https://example.invalid/v1/chat/completions", "synthetic-only", "synthetic-not-a-real-api-key", false, true);
