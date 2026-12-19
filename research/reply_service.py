@@ -6,8 +6,7 @@ import time
 from urllib.parse import urlsplit
 
 from core.providers import DRAFT_PROVIDERS
-from core.cooperative import (INTENT, RELATIONS, STRATEGIES, Problem, evaluate_choices,
-                              options, plan_strategies, prepare)
+from core.cooperative import Problem, evaluate_choices, options, prepare
 
 LOCAL = 'http://127.0.0.1:11434'
 PROVIDERS = {'ollama': ('Ollama 本机', LOCAL)}

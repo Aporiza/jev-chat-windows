@@ -7,7 +7,8 @@ import re
 import sqlite3
 
 from core.recommend import _TAGS
-from .reply_service import INTENT, PROVIDERS, BROWSER_PROVIDERS, RELATIONS, STRATEGIES, Problem, valid_model
+from core.cooperative import INTENT, RELATIONS, STRATEGIES, Problem
+from .reply_service import PROVIDERS, BROWSER_PROVIDERS, valid_model
 
 DEFAULT = Path(__file__).resolve().parents[1]/'research-data'/'reply-lab.sqlite3'
 UUID = re.compile('[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 from qfluentwidgets import (
     BodyLabel, CardWidget, CheckBox, ComboBox, EditableComboBox, FluentIcon as FIF,
-    HyperlinkButton, IndeterminateProgressBar, LineEdit, PasswordLineEdit, PlainTextEdit,
+    HyperlinkButton, IndeterminateProgressBar, LineEdit, PlainTextEdit,
     PrimaryPushButton, PushButton, ScrollArea, SpinBox, SwitchButton, Theme, TransparentToolButton,
     setCustomStyleSheet, setFont, setTheme, setThemeColor,
 )
@@ -167,9 +167,12 @@ class _ReplyCard(_Surface):
         self.box = box
         box.setSpacing(10)
         top = QHBoxLayout()
-        title = lambda: T("推荐回复") if recommended else f"{T('备选')} {number}"
-        top.addWidget(_tlabel(lambda: title() + (f" · {round(score * 100)}%" if score is not None else ""),
-                             12, _GREEN if recommended else _MUTED, True))
+
+        def title():
+            label = T("推荐回复") if recommended else f"{T('备选')} {number}"
+            return label if score is None else f"{label} · {round(score * 100)}%"
+
+        top.addWidget(_tlabel(title, 12, _GREEN if recommended else _MUTED, True))
         self.copyButton = _tool(FIF.COPY, "复制这条回复", lambda: owner._copy(index), self)
         self.copyButton.setFixedSize(24, 24)
         top.addWidget(self.copyButton)

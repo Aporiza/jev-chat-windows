@@ -43,7 +43,10 @@ class _Canvas(QWidget):
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         p.drawImage(QRectF(ox, oy, w, h), self.img)
         k = self.pkt.get("scale", 1) or 1
-        f = lambda x, y: (ox + x * s / k, oy + y * s / k)  # 原帧坐标 → 控件坐标
+
+        def to_widget(x, y):
+            return ox + x * s / k, oy + y * s / k
+
         area = self.pkt.get("area")
         if not area:
             p.setPen(QColor("#d0342c"))
@@ -51,10 +54,10 @@ class _Canvas(QWidget):
             return
         x0, y0, x1, y1 = area
         p.setPen(QPen(QColor(_HEAD), 1))
-        p.drawRect(QRectF(*f(x0, self.pkt.get("pane_top", 0)),
+        p.drawRect(QRectF(*to_widget(x0, self.pkt.get("pane_top", 0)),
                           (x1 - x0) * s / k, (y0 - self.pkt.get("pane_top", 0)) * s / k))
         p.setPen(QPen(QColor(_AREA), 2))
-        p.drawRect(QRectF(*f(x0, y0), (x1 - x0) * s / k, (y1 - y0) * s / k))
+        p.drawRect(QRectF(*to_widget(x0, y0), (x1 - x0) * s / k, (y1 - y0) * s / k))
         tag = QFont(self.font())
         tag.setPointSizeF(7.5)
         p.setFont(tag)
@@ -62,7 +65,7 @@ class _Canvas(QWidget):
         for bx0, by0, bx1, by1, kind, _text in self.pkt.get("boxes", ()):
             color = QColor(_COLOR.get(kind, "#ffffff"))
             p.setPen(QPen(color, 2))
-            left, top = f(x0 + bx0, y0 + by0)
+            left, top = to_widget(x0 + bx0, y0 + by0)
             p.drawRect(QRectF(left, top, (bx1 - bx0) * s / k, (by1 - by0) * s / k))
             # 小标签贴在框左上角外侧；宽度按文字实际宽度来，别糊住旁边的框
             label = QRectF(left, top - 12, fm.horizontalAdvance(kind) + 6, 12)

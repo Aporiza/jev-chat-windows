@@ -1,7 +1,6 @@
 """Offline synthetic credentials only. No real environment, registry, config or SDK calls."""
 import importlib.util
 import io
-import json
 import os
 import sys
 import tempfile

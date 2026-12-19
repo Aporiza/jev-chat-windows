@@ -7,10 +7,7 @@
 """
 from __future__ import annotations
 
-import io
 import sys
-
-sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
 from core.engine import analyze
 from core.jev_client import JevError
@@ -41,6 +38,8 @@ def fmt(name: str, ans: dict) -> str:
 
 
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     print("对话:")
     for w, t in MESSAGES:
         print(f"  {w}: {t}")

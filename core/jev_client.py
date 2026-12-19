@@ -174,7 +174,7 @@ def _ask_openrouter(state: dict, questions: dict, key: str, model: str, timeout:
                 time.sleep(2**attempt)
                 continue
             raise JevError(f"Jev request timed out after {timeout}s") from exc
-        except urllib.error.URLError as exc:
+        except urllib.error.URLError:
             reason = "请检查网络和服务配置（未显示异常原文）"
             if attempt < retries:
                 time.sleep(2**attempt)
@@ -199,7 +199,7 @@ def _check_openrouter_key(key: str, timeout: float) -> None:
         raise JevError(f"取模型列表 HTTP {exc.code}: {hint}") from None
     except (TimeoutError, socket.timeout):
         raise JevError(f"取模型列表请求超时（{timeout}s）") from None
-    except urllib.error.URLError as exc:
+    except urllib.error.URLError:
         raise JevError(
             "取模型列表失败：请检查网络和服务配置（未显示异常原文）") from None
 

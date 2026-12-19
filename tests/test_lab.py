@@ -139,7 +139,10 @@ class LabTest(unittest.TestCase):
         from types import SimpleNamespace
         cases=library()[:1]
         rows=baseline(cases)
-        engine=lambda array,use_cls: ([([[4,55]],'乙',1),([[1,12]],'甲',1)],None)
+
+        def engine(array, use_cls):
+            return [([[4, 55]], '乙', 1), ([[1, 12]], '甲', 1)], None
+
         with patch.dict('sys.modules',{'numpy':SimpleNamespace(asarray=lambda x:x),
                                        'PIL':unittest.mock.MagicMock(),
                                        'app.ocr':SimpleNamespace(_engine=lambda:engine)}), \

@@ -6,7 +6,6 @@ import unittest
 from unittest.mock import patch
 
 from tools import reply_site as site
-from research import reply_service as service
 
 
 class TestSite(unittest.TestCase):
