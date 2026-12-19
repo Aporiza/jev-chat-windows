@@ -10,6 +10,8 @@ Jev Chat 提供独立的回复评测网站、Windows 与 Android 客户端。Jev
 
 [实验设计与操作](docs/SCALE_STUDY.md)覆盖 2,000 条虚构对话、四组方案和三次重复。[本轮结果](docs/SCALE_RESULTS.md)列出命中数、差值和使用限制。运行 `python3 -m tools.scale_run status` 查看进度，`python3 -m tools.scale_run report` 在数据齐备时生成可离线筛选、逐轮查看的报告。两项操作均不调用付费接口。
 
+[下载实验数据与离线报告](docs/experiments/scale-v1/results.zip)后解压，用浏览器打开 `results/report.html` 即可查看四组逐轮对比。也可以直接查看[统计表](docs/experiments/scale-v1/metrics.csv)、[报告预览](docs/experiments/scale-v1/preview.png)和[前一轮代码审查记录](docs/experiments/review-7f47793/README.md)。
+
 ## Jev Lab 回复评测网站
 
 仅在本机使用时运行 `python3 -m tools.reply_site --open`。如要邀请异地测试者，安装 cloudflared 后运行 `python3 -m tools.share_reply` 或双击 `Jev-Lab.command`。只分享命令生成的访客链接。本机管理端为 `http://127.0.0.1:8765/`。测试者先选择密钥对应的服务商。异地版可直接选 DeepSeek、OpenAI、Claude、Gemini 等，也可使用支持浏览器跨域访问的自定义 HTTPS 文本模型接口。密钥由浏览器直发所选服务，确认提交后评分和完整正文写入研究者电脑。详见[运行说明、实验方案和隐私边界](docs/REPLY_STUDY.md)。

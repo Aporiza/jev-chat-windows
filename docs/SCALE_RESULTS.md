@@ -2,6 +2,16 @@
 
 本轮使用同一个 `gpt-6.3-astra` 模型。2,000 条虚构聊天覆盖八个类别，简单 666 条、中等 667 条、困难 667 条。每条对话重复三次，每次记录四组结果，共 24,000 轮。场景、参考标签和草稿均由模型生成。偏好与意图来自模拟条件。本轮没有真人评分。
 
+[下载本轮实验包](experiments/scale-v1/results.zip) · [分层统计表](experiments/scale-v1/metrics.csv) · [完整统计摘要](experiments/scale-v1/summary.json)
+
+![四组对照报告预览](experiments/scale-v1/preview.png)
+
+## 离线复核
+
+将压缩包放在项目根目录并解压到该目录，打开 `results/report.html` 可以按类别、难度、指标和轮次查看各组候选。需要核对计算时，在项目根目录运行 `python3 -m tools.scale_replay results`。复核使用本轮提交 `5834542` 的算法和提示，不调用模型。
+
+公开版以 SHA-256 摘要代替供应商响应编号，保留批次关联、输入输出用量和失败记录。包内 `SHA256SUMS` 对应公开版文件。压缩包的 SHA-256 为 `ba3a9061f0bbf4a53cea03c87bd0018c717189aa13d23fc12e4228ca50769ce2`。
+
 ## 主要发现
 
 |比较|主要指标|前一组|后一组|变化（百分点）|按场景配对的 95% 区间|

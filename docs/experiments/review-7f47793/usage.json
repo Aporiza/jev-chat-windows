@@ -1,0 +1,146 @@
+{
+  "source": "VS Code Cline assistant message metrics",
+  "model": "gpt-6.3-astra",
+  "base": "c9f11fe",
+  "local_commit": "7f4779394b9c41bd55400b9989bc807ecb85bc7b",
+  "returned_reports": 8,
+  "totals": {
+    "inputTokens": 185939,
+    "outputTokens": 35207,
+    "cacheReadTokens": 42168,
+    "cacheWriteTokens": 143747,
+    "totalTokens": 221146,
+    "estimatedCostUSD": 2.8951292
+  },
+  "note": "本机记录，计费金额由 Cline 估算，无法据此确认抵扣来源。缓存指标不另加到总 token 数。polish 返回完整文本后会话标为 failed，review 已返回文本并处于 idle。",
+  "tasks": [
+    {
+      "name": "policy",
+      "source": "vscode",
+      "provider": "openai-native",
+      "model": "gpt-6.3-astra",
+      "status": "completed",
+      "turns": 1,
+      "usage": {
+        "inputTokens": 25548,
+        "outputTokens": 19521,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 25545,
+        "cost": 1.048154
+      },
+      "description": "共用推荐规则与事实核验"
+    },
+    {
+      "name": "desktop",
+      "source": "vscode",
+      "provider": "openai-native",
+      "model": "gpt-6.3-astra",
+      "status": "completed",
+      "turns": 1,
+      "usage": {
+        "inputTokens": 19265,
+        "outputTokens": 2201,
+        "cacheReadTokens": 7028,
+        "cacheWriteTokens": 12234,
+        "cost": 0.2148552
+      },
+      "description": "Windows 聊天对象和填入流程"
+    },
+    {
+      "name": "android",
+      "source": "vscode",
+      "provider": "openai-native",
+      "model": "gpt-6.3-astra",
+      "status": "completed",
+      "turns": 1,
+      "usage": {
+        "inputTokens": 25738,
+        "outputTokens": 2420,
+        "cacheReadTokens": 7028,
+        "cacheWriteTokens": 18707,
+        "cost": 0.2887852
+      },
+      "description": "Android 录屏与会话切换"
+    },
+    {
+      "name": "web",
+      "source": "vscode",
+      "provider": "openai-native",
+      "model": "gpt-6.3-astra",
+      "status": "completed",
+      "turns": 1,
+      "usage": {
+        "inputTokens": 27150,
+        "outputTokens": 1975,
+        "cacheReadTokens": 7028,
+        "cacheWriteTokens": 20119,
+        "cost": 0.2848252
+      },
+      "description": "网页评分和提交状态"
+    },
+    {
+      "name": "study",
+      "source": "vscode",
+      "provider": "openai-native",
+      "model": "gpt-6.3-astra",
+      "status": "completed",
+      "turns": 1,
+      "usage": {
+        "inputTokens": 20275,
+        "outputTokens": 2045,
+        "cacheReadTokens": 7028,
+        "cacheWriteTokens": 13244,
+        "cost": 0.2170752
+      },
+      "description": "研究数据与统计口径"
+    },
+    {
+      "name": "testing",
+      "source": "vscode",
+      "provider": "openai-native",
+      "model": "gpt-6.3-astra",
+      "status": "completed",
+      "turns": 1,
+      "usage": {
+        "inputTokens": 21393,
+        "outputTokens": 2334,
+        "cacheReadTokens": 7028,
+        "cacheWriteTokens": 14362,
+        "cost": 0.2510152
+      },
+      "description": "26 个虚构场景的回归测试设计"
+    },
+    {
+      "name": "polish",
+      "source": "vscode",
+      "provider": "openai-native",
+      "model": "gpt-6.3-astra",
+      "status": "failed",
+      "turns": 1,
+      "usage": {
+        "inputTokens": 24014,
+        "outputTokens": 3373,
+        "cacheReadTokens": 7028,
+        "cacheWriteTokens": 16983,
+        "cost": 0.3084652
+      },
+      "description": "重构代码和测试建议"
+    },
+    {
+      "name": "review",
+      "source": "vscode",
+      "provider": "openai-native",
+      "model": "gpt-6.3-astra",
+      "status": "idle",
+      "turns": 1,
+      "usage": {
+        "inputTokens": 22556,
+        "outputTokens": 1338,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 22553,
+        "cost": 0.281954
+      },
+      "description": "修复后的差异复核"
+    }
+  ]
+}
