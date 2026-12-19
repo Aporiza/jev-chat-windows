@@ -82,3 +82,34 @@ class NativeTests(unittest.TestCase):
         self.assertNotIn('\n我：',text)
         self.assertFalse(text.startswith('我：'))
         self.assertIn('朋友甲：',native.transcript([('her','请帮我值班','朋友甲'),('her','谢谢','朋友乙')],4,'朋友甲'))
+
+    def test_conflicting_report_requires_clarification(self):
+        msg = '对方：明天下午三点开会，麻烦准备四份材料。\n我：好的，我记一下。\n对方：等等，群里写的是下午两点，参会名单上还有六个人。'
+        check = '我确认一下，最终是几点开会、准备几份呀？'
+        raw = answer('群里写的是下午两点', '好的，还是下午三点准备四份。', '那就两点开会。', check)
+        self.assertEqual(native.finish(msg, '', None, raw, '{}')['candidates'], [check])
+        self.assertTrue(native.finish(msg, '', None, raw, '{}')['uncertain'])
+        self.assertIn('澄清', native.plan(msg)['prompt'])
+        for end in ('等等，群里写的是15:00。', '等等，群里写的是下午两点签到。', '会议改到下午两点。'):
+            text = '对方：明天下午三点开会。\n对方：'+end
+            self.assertEqual(native.finish(text, '', None, answer(end, '收到'), '{}')['candidates'], ['收到'])
+
+    def test_delayed_estimate_is_not_a_promise(self):
+        msg = '我：今晚八点一起上线打两局？\n对方：晚点吧，还在外面。\n我：那你大概几点回来？\n对方：9点左右，到了dd你。'
+        check = '行，你到了叫我就好。'
+        raw = answer('9点左右', '好，那我九点准时给你打电话。', check, '收到，咱们还是八点上线。')
+        self.assertEqual(native.finish(msg, '', None, raw, '{}')['candidates'], [check])
+        for text in ('预计九点到', '9点左右到', '大约九点回来'):
+            raw = answer(text, '九点准时见', '九点左右对吗？')
+            self.assertEqual(native.finish(text, '', None, raw, '{}')['candidates'], ['九点左右对吗？'])
+        tentative = '九点不一定能准时到'
+        self.assertEqual(native.finish('九点左右到', '', None, answer('九点', tentative), '{}')['candidates'], [tentative])
+        updated = '对方：大概九点到\n对方：定了，就九点见。'
+        raw = answer('就九点见', '九点准时见')
+        self.assertEqual(native.finish(updated, '', None, raw, '{}')['candidates'], ['九点准时见'])
+
+    def test_clock_does_not_consume_next_word(self):
+        from core.recommend import inspect_context
+        for tail in ['一起出门', '一定到', '一共来了三个人']:
+            self.assertEqual(inspect_context('今晚八点'+tail)['facts'][0], '对方：今晚八点')
+        self.assertEqual(inspect_context('今晚八点一刻见')['facts'], ['对方：今晚八点一刻'])

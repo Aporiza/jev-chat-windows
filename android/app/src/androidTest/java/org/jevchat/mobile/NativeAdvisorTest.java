@@ -28,6 +28,15 @@ public final class NativeAdvisorTest {
         assertEquals("我能帮到15:20", r.candidates.get(0));
     }
 
+    @Test public void estimatedArrivalDoesNotCreateAnAppointment() {
+        String input = "我：八点一起出门？\n对方：晚点吧，还在外面。\n我：你几点回来？\n对方：九点左右到。";
+        String raw = "{\"action\":\"reply\",\"uncertain\":false,\"quotes\":[\"九点左右到\"],"
+                + "\"candidates\":[\"我九点准时去找你\",\"还是八点出门\",\"到了叫我吧\"]}";
+        Reply r = NativeAdvisor.finish(context, input, NativeAdvisor.plan(context, input, "", -1), raw, "{}");
+        assertEquals(1, r.candidates.size());
+        assertEquals("到了叫我吧", r.candidates.get(0));
+    }
+
     @Test public void sharedRankingAndStyle() {
         String input = "采访九点，彩排十点；采访几点？";
         String raw = "{\"action\":\"reply\",\"uncertain\":false,\"quotes\":[\"采访九点\"],"

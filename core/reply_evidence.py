@@ -20,6 +20,11 @@ def _match(a, b):
     return a.kind == b.kind and (_same_time(a,b) if a.kind=='时间' else a.value == b.value)
 
 
+def _estimated(f):
+    return f.kind=='时间' and bool(re.search(r'(?:预计|估计|大概|大约|差不多|约莫)\s*$', f.before)
+                                 or re.match(r'\s*(?:左右|前后|上下)', f.after))
+
+
 def _subject(t):
     t = re.sub(r'^(?:请问|再确认一下|现在|那|这次|明天|今天|原定|到底|所以)', '', t.strip())
     return re.sub(r'(?:定在|安排在|排在|原定|改到|改在|改为|改成|需要|到底|要|是|在|有|印|的)+$', '', t)
@@ -51,7 +56,7 @@ def _ledger(turns):
                 state = '陈述'
                 if _negated(f) or '取消' in part:
                     state = '否定'
-                elif UNCERTAIN.search(part) or _REPORT.search(part) or re.search(r'吗|[？?]|要不要|能否',part):
+                elif _estimated(f) or UNCERTAIN.search(part) or _REPORT.search(part) or re.search(r'吗|[？?]|要不要|能否',part):
                     state = '未确认'
                 elif UPDATE.search(f.before):
                     state = '更新'
@@ -90,6 +95,8 @@ def _calculate(turns):
     facts=_facts(text)
     times=[f for f in facts if f.kind=='时间']
     mins=[f for f in facts if f.kind=='数量分钟']
+    if any(_estimated(t) for t in times):
+        return
     if len(times)==1 and len(mins)==1 and re.search(r'几点|何时|什么时候',text):
         t,m=times[0],mins[0]
         if (not re.search(r'(?:提前|预留|要留|得留|留出|至少留|留)$',m.before)
@@ -148,6 +155,8 @@ class Evidence:
     target: object = None
     unclear: str = ''
     others: set = field(default_factory=set)
+    estimate: object = None
+    deferred: object = None
 
     def notes(self):
         items=[s.label() for s in self.ledger[-8:]]
@@ -171,6 +180,12 @@ class Evidence:
             right=re.split('[，,。；;！!]',f.after)[0]
             if _QUESTION.search(left+right) or re.search(r'不如|建议|能否',left):
                 continue
+            if (self.estimate and _match(self.estimate,f)
+                    and re.search(r'准时|整点|一定|保证|就定在|说定了', left+right)
+                    and not re.search(r'不一定|不敢保证|不能保证|没法保证|未必|无法保证',left+right)):
+                return '对方只给出了大致时间，不能据此承诺准时',0,'',[]
+            if self.deferred and _match(self.deferred,f):
+                return '对方已要求推迟，原提议时间尚未重新确认',0,'',[]
             if self.calc and f.kind==self.calc.kind:
                 expected=self.calc.expected(f)
                 match=f.value==expected
@@ -214,6 +229,34 @@ class Evidence:
         return '',level,reason,verified
 
 
+def _latest_time(plan, turns):
+    """Check a single new time against recent turns, ignoring unrelated older events."""
+    clocks = [s for s in plan.ledger if s.fact.kind=='时间' and s.state not in ('已失效','否定')]
+    current = [s for s in clocks if s.turn==len(turns)]
+    if len(current)!=1:
+        return
+    now = current[0]
+    previous = [s for s in clocks if 0 < now.turn-s.turn <= 3]
+    if _estimated(now.fact):
+        plan.estimate = now.fact
+        # Only retire a proposed time if the other speaker explicitly postponed it.
+        if len(previous)==1:
+            old = previous[0]
+            reply, text = turns[old.turn]
+            if (old.speaker in ('我','me','本人') and old.state=='未确认'
+                    and reply==now.speaker and not _match(old.fact,now.fact)
+                    and re.search(r'晚点|晚一些|晚一点|推迟|往后延', text)):
+                plan.deferred = old.fact
+                old.state = '已推迟'
+    elif (re.search(r'(?:等等|等一下|不对|慢着|可是).{0,14}(?:写的是|显示的是|说的是|写着)', turns[-1][1])
+          and re.search(r'(?:写的是|显示的是|说的是|写着)\s*$', now.fact.before)
+          and not now.fact.after.strip('呀啊呢了哦 ')
+          and len(previous)==1 and previous[0].speaker==now.speaker
+          and not _match(previous[0].fact,now.fact)):
+        plan.kind = '时间'
+        plan.unclear = '新转述的时间与先前安排不一致，请先核实'
+
+
 def analyze(message,personal_limit=False):
     turns=list(_turns(message))
     plan=Evidence(_ledger(turns),_calculate(turns))
@@ -221,6 +264,9 @@ def analyze(message,personal_limit=False):
         plan.calc=None
         return plan
     if not turns or plan.calc:
+        return plan
+    _latest_time(plan, turns)
+    if plan.unclear:
         return plan
     question=CLAUSE.split(turns[-1][1].rstrip('？?。'))[-1].strip()
     q=QUERY.search(question)

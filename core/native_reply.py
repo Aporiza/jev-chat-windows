@@ -95,7 +95,9 @@ def finish(message, intent, reserve, raw, memory, sanitize=None):
         drafts = [d for d in drafts if sanitize(d['text'])]
     actual = intent or 'auto'
     ctx = inspect_context(message)
-    cue = dialogue_cue(message,ctx,actual,analyze(message))
+    proof = analyze(message, actual=='accept' and ctx['deadline'] is not None)
+    uncertain = uncertain or bool(proof.unclear)
+    cue = dialogue_cue(message,ctx,actual,proof)
     scene = cue.kind or ('facts' if ctx['facts'] else 'general')
     scope = actual+'/'+scene
     profile = json.loads(memory).get(scope,{})
