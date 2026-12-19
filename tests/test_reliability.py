@@ -411,7 +411,24 @@ class FillTests(unittest.TestCase):
     def test_verified_target_pastes_without_enter(self):
         self.exercise(layout_matches=True, focus_lost=False)
 
-    def exercise(self, layout_matches, focus_lost):
+    def test_clipboard_replaced_before_click_never_pastes(self):
+        self.exercise(True, False, clipboard=(72, 72))
+
+    def test_clipboard_replaced_after_focus_never_pastes(self):
+        self.exercise(True, False, clipboard=(71, 72))
+
+    def test_clipboard_counter_is_read_before_releasing_clipboard(self):
+        user = Mock()
+        dll = types.SimpleNamespace(user32=user, kernel32=Mock(), dwmapi=Mock())
+        with patch.object(ctypes, "windll", dll, create=True), patch.dict(sys.modules):
+            sys.modules.pop("app.fill", None)
+            fill = importlib.import_module("app.fill")
+        user.GetClipboardSequenceNumber.side_effect = lambda: 72 if user.CloseClipboard.called else 71
+        with patch.object(ctypes, "memmove"):
+            self.assertEqual(fill.set_clipboard("候选"), 71)
+        user.CloseClipboard.assert_called_once()
+
+    def exercise(self, layout_matches, focus_lost, clipboard=None):
         u32, k32 = Mock(), Mock()
         windll = types.SimpleNamespace(user32=u32, kernel32=k32, dwmapi=Mock())
         with patch.object(ctypes, "windll", windll, create=True), patch.dict(sys.modules):
@@ -423,6 +440,9 @@ class FillTests(unittest.TestCase):
         u32.IsIconic.return_value = False
         u32.GetAncestor.return_value = 1
         u32.GetGUIThreadInfo.side_effect = lambda thread, info: gui_focus(info._obj)
+        u32.GetClipboardSequenceNumber.return_value = 71
+        if clipboard:
+            u32.GetClipboardSequenceNumber.side_effect = clipboard
 
         def gui_focus(info):
             info.hwndActive = 1
@@ -433,16 +453,18 @@ class FillTests(unittest.TestCase):
         capture = types.SimpleNamespace(fresh_layout=lambda hwnd: layout if layout_matches else None,
                                         window_identity=lambda hwnd: identity)
         with patch.dict(sys.modules, {"app.capture": capture}), \
-                patch.object(fill, "set_clipboard"), \
+                patch.object(fill, "set_clipboard", return_value=71), \
                 patch.object(fill, "_bounds", return_value=(10, 20, 1010, 820)):
-            if layout_matches and not focus_lost:
+            if layout_matches and not focus_lost and not clipboard:
                 fill.fill(1, identity, layout, "候选", lambda: True)
             else:
                 with self.assertRaises(RuntimeError):
                     fill.fill(1, identity, layout, "候选", lambda: True)
         if not layout_matches:
             fill.u32.mouse_event.assert_not_called()
-        if not layout_matches or focus_lost:
+        if clipboard:
+            self.assertNotIn(0x56, [call.args[0] for call in fill.u32.keybd_event.call_args_list])
+        elif not layout_matches or focus_lost:
             fill.u32.keybd_event.assert_not_called()
         else:
             keys = [call.args[0] for call in fill.u32.keybd_event.call_args_list]

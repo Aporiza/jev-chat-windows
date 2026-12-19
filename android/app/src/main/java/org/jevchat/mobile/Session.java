@@ -22,7 +22,9 @@ public final class Session {
     private final ModelClient client = new ModelClient();
     private final List<Listener> listeners = new ArrayList<>();
     public String text = "", status = "尚未录屏：可以先授权，或使用手工文本备用入口";
-    public String goal = "准确、尊重边界地回应", tone = "礼貌简短";
+    private static final String DEFAULT_GOAL = "准确、尊重边界地回应";
+    private static final String DEFAULT_TONE = "礼貌简短";
+    public String goal = DEFAULT_GOAL, tone = DEFAULT_TONE;
     public boolean capturing, paused, automatic, previewWanted, uiVisible, revalidating;
     public int left = 0, top = 12, right = 100, bottom = 82;
     public Reply reply;
@@ -60,7 +62,44 @@ public final class Session {
         research.end(Research.Outcome.aborted, now());
         if (hadTrial) resetPreferences();
     }
-    public void resetPreferences() { goal = "准确、尊重边界地回应"; tone = "礼貌简短"; }
+    public void resetPreferences() {
+        goal = DEFAULT_GOAL;
+        tone = DEFAULT_TONE;
+    }
+
+    // Explicit chat changes and all projection stops end the previous consent scope.
+    private void resetConversation() {
+        automatic = false;
+        styleMemory = "{}";
+        resetPreferences();
+    }
+
+    void switchChat() {
+        resetConversation();
+        if (capture != null) {
+            capture.regionChanged();
+        } else {
+            unsafeFrame("上下文已清空，请重新核对聊天内容");
+        }
+        status("已清除旧聊天、目标、语气及偏好，自动生成已关闭");
+    }
+
+    void captureEnded(String reason) {
+        resetConversation();
+        unsafeFrame(reason);
+        clearPreview();
+    }
+
+    void captureStarted() {
+        // Manual input must not mask the first stable OCR result of a new projection.
+        if (manualOverride || !text.isEmpty() || planning || gate.busy()) {
+            resetConversation();
+            clearContext();
+        }
+        stable.reset();
+        revalidating = false;
+        status("录屏已启动，请打开获授权微信；每约两秒本地识别，说话人不确定");
+    }
     public void unsafeFrame(String reason) {
         revalidating = false;
         stable.reset(); clearContext(); status(reason);
@@ -197,16 +236,15 @@ public final class Session {
         };
         main.postDelayed(timeout, 30000);
         boolean started = client.request(context, settings, text, goal, tone, plan, styleMemory, main, (result, error) -> {
-            if (!gate.accepts(id, now())) {
-                if (gate.busy() && generation == id) {
-                    research.generated(id, 0, Research.Event.generate_failed, now());
-                    gate.cancel(); automatic = false; main.removeCallbacks(timeout);
-                    status("响应超出 30 秒预算，已丢弃；请手动重试");
-                }
+            if (generation != id || !gate.busy()) return;
+            main.removeCallbacks(timeout);
+            long receivedAt = now();
+            if (!gate.finish(id, receivedAt)) {
+                research.generated(id, 0, Research.Event.generate_failed, receivedAt);
+                automatic = false;
+                status("响应超出 30 秒预算，已丢弃；请手动重试");
                 return;
             }
-            gate.finish(id, now());
-            main.removeCallbacks(timeout);
             reply = result;
             if (result == null) automatic = false;
             research.generated(id, result == null ? 0 : result.candidates.size(),
@@ -240,8 +278,7 @@ public final class Session {
         if (old != null && !old.isRecycled()) old.recycle();
     }
     public void stop() {
-        styleMemory = "{}";
         if (capture != null) capture.stopCapture("已停止录屏，资源已释放；重新开始须系统授权");
-        else { automatic = false; unsafeFrame("已停止并废弃旧结果"); clearPreview(); }
+        else captureEnded("已停止并废弃旧结果");
     }
 }

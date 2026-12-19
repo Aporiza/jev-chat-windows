@@ -15,6 +15,7 @@ k32.GlobalLock.restype = ctypes.c_void_p
 k32.GlobalLock.argtypes = [ctypes.c_void_p]
 k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
 k32.GlobalFree.argtypes = [ctypes.c_void_p]
+u32.GetClipboardSequenceNumber.restype = w.DWORD
 u32.SetClipboardData.restype = ctypes.c_void_p
 u32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
 
@@ -27,7 +28,8 @@ def set_clipboard(text):
             time.sleep(0.05)
             continue
         try:
-            u32.EmptyClipboard()
+            if not u32.EmptyClipboard():
+                raise RuntimeError("无法清空剪贴板")
             h = k32.GlobalAlloc(0x2, len(data))  # GMEM_MOVEABLE
             if not h:
                 raise RuntimeError("GlobalAlloc 失败")
@@ -40,7 +42,8 @@ def set_clipboard(text):
             if not u32.SetClipboardData(13, h):  # CF_UNICODETEXT；成功后句柄归系统，不能 Free
                 k32.GlobalFree(h)
                 raise RuntimeError(f"SetClipboardData 失败 (attempt {attempt})")
-            return
+            # 在释放剪贴板前记录版本，避免把其他应用刚写入的内容当成本次候选。
+            return u32.GetClipboardSequenceNumber()
         finally:
             u32.CloseClipboard()
     raise RuntimeError("OpenClipboard 连续失败，剪贴板被其他程序占用")
@@ -113,8 +116,8 @@ def fill(hwnd, identity, layout, text, still_valid):
     left, top, right, bottom = bounds
     _require(right - left == width and bottom - top == height and x1 - x0 >= 140 and height - y1 >= 60)
     point = w.POINT(left + x0 + 60, top + y1 + 40)
-    set_clipboard(text)
-    clipboard_version = u32.GetClipboardSequenceNumber()
+    clipboard_version = set_clipboard(text)
+    _require(clipboard_version and u32.GetClipboardSequenceNumber() == clipboard_version)
     old = w.POINT()
     _require(u32.GetCursorPos(ctypes.byref(old)))
     try:
@@ -136,6 +139,8 @@ def fill(hwnd, identity, layout, text, still_valid):
 
     def chord(key):
         _require(focused())
+        if key == 0x56:
+            _require(u32.GetClipboardSequenceNumber() == clipboard_version)
         u32.keybd_event(0x11, 0, 0, 0)
         try:
             u32.keybd_event(key, 0, 0, 0)
@@ -144,5 +149,4 @@ def fill(hwnd, identity, layout, text, still_valid):
             u32.keybd_event(0x11, 0, 2, 0)
 
     chord(0x23)  # Ctrl+End
-    _require(u32.GetClipboardSequenceNumber() == clipboard_version)
     chord(0x56)  # Ctrl+V

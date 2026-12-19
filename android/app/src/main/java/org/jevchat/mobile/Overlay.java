@@ -61,6 +61,7 @@ final class Overlay implements Session.Listener {
         candidates = Ui.column(service); body.addView(candidates);
         evidence = Ui.text(body, "");
         pause = Ui.button(body, "暂停", v -> service.pause(!s.paused));
+        Ui.button(body, "切换聊天 / 清空旧上下文", v -> s.switchChat());
         Ui.button(body, "取消生成", v -> { s.invalidate(); s.status("已取消生成；旧结果不会显示"); });
         Ui.button(body, "纠正文字 / 目标 / 设置", v -> {
             service.prepareOwnUi();

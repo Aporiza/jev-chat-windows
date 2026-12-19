@@ -193,7 +193,8 @@ def validate(rows, task_set=None):
         elif event == "trial_end":
             if row.get("status") not in {"aborted", "complete"}:
                 fail()
-            if row["status"] == "complete" and not data["outcome"]:
+            # A confirmed outcome and an aborted trial must never share a denominator.
+            if (row["status"] == "complete") != data["outcome"]:
                 fail()
             data["closed"] = True
             session["active"] = None

@@ -208,7 +208,11 @@ $('consent').onchange=()=>{
  if(remote)approvedTarget=$('consent').checked?JSON.stringify(currentTarget()):'';
 };
 $('key').oninput=()=>{
- if(remote){resetList();$('consent').checked=false;approvedTarget='';$('fetch').disabled=$('exact').checked}
+ resetList();
+ $('consent').checked=false;
+ approvedTarget='';
+ $('fetch').disabled=remote&&$('exact').checked;
+ $('configMsg').textContent='密钥已变更，请重新核对模型和授权。';
 };
 $('showKey').onclick=()=>{
  const reveal=$('key').type==='password';$('key').type=reveal?'text':'password';
@@ -333,11 +337,27 @@ function syncChoices(){
  $('copy').hidden=r.blind||r.action!=='reply'||r.chosen===-1;
 }
 $('rewrite').oninput=()=>{if(trial)syncChoices()};
-$('reject').onclick=()=>{
- if(!trial)return;
- trial.chosen=trial.chosen===-1?null:-1;
+async function selectChoice(index){
+ const current=trial;
+ if(!current||requesting)return;
+ const next=current.chosen===index?null:index;
+ const changed=(current.chosen??current.recommended)!==(next??current.recommended);
+ // A blind score describes the entire set. Other scores belong to one answer.
+ if(changed&&!current.blind){
+  const dirty=score||selected.size||$('note').value||$('control').value||$('rewrite').value||$('keep').checked;
+  if(dirty&&!await confirmAction('改选会清除上一条回复的评分、改写和提交授权。继续改选？'))return;
+  if(trial!==current||requesting)return;
+  clearScores();
+ }
+ current.chosen=next;
+ if(current.blind&&next!=null&&next>=0){
+  current.choices.forEach((c,i)=>{
+   if(c.text===current.choices[next].text)current.usable[i]=true;
+  });
+ }
  syncChoices();
-};
+}
+$('reject').onclick=()=>selectChoice(-1);
 function renderChoices(){
  const r=trial;
  $('candidateList').replaceChildren();
@@ -362,11 +382,7 @@ function renderChoices(){
    const b=node('button',text,cls);b.onclick=()=>grade(cls==='good');actions.append(b);
   }
   const pick=node('button','我会用这句','pick');
-  pick.onclick=()=>{
-   r.chosen=r.chosen===i?null:i;
-   if(r.blind&&r.chosen===i)grade(true);
-   syncChoices();
-  };
+  pick.onclick=()=>selectChoice(i);
   actions.append(pick);$('candidateList').append(box);
  }
  syncChoices();
@@ -425,8 +441,14 @@ async function generate(){
  lock(true);display('loading');
  try{
   const result=await api('reply',data,key);
-  if(result.decision){trial=null;display('empty');ask(result.decision);return}
   clearScores();
+  if(result.decision){
+   trial=null;
+   $('candidateList').replaceChildren();
+   display('empty');
+   ask(result.decision);
+   return;
+  }
   const blind=!!(currentCase&&$('blind').checked&&result.choices?.length);
   trial={...result,id:randomId(),message,intent,reserve:data.reserve??null,caseId:currentCase?.case_id||'',
    personalized:mode==='assist'&&db.learn,relation:data.relation,blind,shareStyle:!!data.share_style,
@@ -436,7 +458,10 @@ async function generate(){
  }catch(e){
    if(trial){present();toast(e.message)}
    else{display('failure');$('failText').textContent=e.message}
- }finally{lock(false)}
+ }finally{
+  lock(false);
+  if(!trial&&!$('decision').hidden&&!intent)$('intents').firstElementChild?.focus();
+ }
 }
 $('generate').onclick=generate;
 $('message').onkeydown=e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&!e.isComposing){e.preventDefault();generate()}};
@@ -495,7 +520,7 @@ function studyRecord(r){
  const choices=(r.choices||[]).map(({text,strategy,eligible})=>({text,strategy,eligible}));
  return {choices,...(r.ranker?{ranker:r.ranker}:{}),relation:r.relation,blind:r.blind,consent:true,prompted:r.prompted,share_style:r.shareStyle,
   order:r.displayOrder,recommended:r.recommended??null,baseline:r.baseline??null,selected:r.chosen,
-  usable:r.usable,elapsed_ms:Math.round(performance.now()-r.start),edit:$('rewrite').value.trim(),
+  usable:[...r.usable],elapsed_ms:Math.round(performance.now()-r.start),edit:$('rewrite').value.trim(),
   control:Number($('control').value)||null};
 }
 async function feedback(r,s,tags){
@@ -516,7 +541,7 @@ $('save').onclick=async()=>{
   toast('请评价每条候选，并选择一句或「都不合适」。');return;
  }
  if(!$('keep').checked){toast('请确认同意保存本轮评测数据。');return}
- const row={id:r.id,participant,provider:r.provider,model:r.model,mode:r.mode,
+ let row={id:r.id,participant,provider:r.provider,model:r.model,mode:r.mode,
   version:r.version,case_id:r.caseId,intent:r.intent||'',reserve:r.reserve,called:r.called,action:r.action,
   latency_ms:r.latency_ms,input_tokens:r.input_tokens??null,output_tokens:r.output_tokens??null,
   candidates:r.candidate_count??1,blocked:r.blocked?.length||0,personalized:r.personalized,
@@ -525,17 +550,25 @@ $('save').onclick=async()=>{
  lock(true);
  try{
   cleanRequest(row,config?.key);
-  const profiles=await feedback(r,row.study,tags);
-  row.feedback_used=!!profiles;
-  // Reuse the frozen payload on a retry if only its wall-clock duration changed.
+  // Retry exactly the original payload if the receipt was lost. Do not learn twice.
   const signature=JSON.stringify({...row,study:row.study&&{...row.study,elapsed_ms:0}});
-  if(r.pending?.signature===signature&&row.study)row.study.elapsed_ms=r.pending.elapsed;
-  r.pending={signature,elapsed:row.study?.elapsed_ms};
+  if(r.pending?.signature!==signature){
+   const previous=JSON.stringify(db.profiles);
+   const profiles=await feedback(r,row.study,tags);
+   row.feedback_used=!!profiles;
+   r.pending={signature,row,profiles,previous,rememberEdit:$('rememberEdit').checked};
+  }
+  // Persist the same request after a lost receipt, even if the user reset preferences.
+  // A retry must not overwrite newer preferences or re-enable learning.
+  const applyFeedback=db.learn&&r.pending.previous===JSON.stringify(db.profiles)
+   &&r.pending.rememberEdit===$('rememberEdit').checked;
+  const profiles=applyFeedback?r.pending.profiles:null;
+  row=r.pending.row;
   const receipt=await api('ratings',row);
   if(receipt.id!==r.id)throw Error('未收到保存确认。');
   if(profiles)undo=db.profiles;
   commit({...db,rows:[{...row,...receipt},...db.rows],profiles:profiles||db.profiles});
-  reset();toast('已写入研究者电脑 · 回执 '+receipt.id.slice(0,8)+(row.feedback_used?' · 本场景偏好已更新':''));
+  reset();toast('已写入研究者电脑 · 回执 '+receipt.id.slice(0,8)+(profiles?' · 本场景偏好已更新':''));
  }catch(e){toast(e.message)}finally{lock(false)}
 };
 let filtered=[],page=0;

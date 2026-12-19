@@ -118,7 +118,7 @@ public final class CaptureService extends Service {
             else registerReceiver(screen, filter);
             registered = true; s.capture = this; s.capturing = true; s.paused = false;
             if (s.uiVisible) visibility.controlsStarted();
-            s.stable.reset(); s.status("录屏已启动，请打开获授权微信；每约两秒本地识别，说话人不确定");
+            s.captureStarted();
             schedule();
         } catch (RuntimeException e) { stopCapture("录屏启动失败或权限不足；可使用手工文本，并重新授权"); }
         return START_NOT_STICKY;
@@ -340,8 +340,10 @@ public final class CaptureService extends Service {
         if (!ocrBusy && inFlight != null) { inFlight.recycle(); inFlight = null; }
         if (overlay != null) { overlay.close(); overlay = null; }
         if (projection != null) { projection.unregisterCallback(callback); projection.stop(); projection = null; }
-        s.capture = null; s.capturing = false; s.paused = false; s.automatic = false;
-        s.unsafeFrame(reason); s.clearPreview(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf();
+        s.capture = null; s.capturing = false; s.paused = false;
+        s.captureEnded(reason);
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
     }
     @Override public void onDestroy() { stopCapture("录屏服务已结束，旧请求已废弃"); super.onDestroy(); }
     @Override public void onTaskRemoved(Intent rootIntent) { stopCapture("应用任务被移除，录屏已停止"); }

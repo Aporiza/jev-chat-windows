@@ -69,9 +69,36 @@ async function run(){
   await l.waitForSelector('#candidateList .candidate');
   assert.equal(await l.locator('#candidateList .candidate').count(),2);
   assert.ok(!(await l.innerText('#candidateList')).includes('采访十点'));
-  await l.locator('.candidate .pick').last().click();
+  await l.locator('#stars button').first().click();
+  await l.locator('#tags button').first().click();
+  await l.fill('#note','只评价首选');
+  await l.fill('#rewrite','针对首选的改写');
+  await l.check('#keep');
+  const alternate=l.locator('.candidate .pick').last();
+  await alternate.click();await l.click('#no');
+  assert.equal(await l.inputValue('#rewrite'),'针对首选的改写');
+  await alternate.click();await l.click('#yes');
+  await l.waitForFunction(()=>document.querySelector('#note').value==='');
+  assert.equal(await l.inputValue('#rewrite'),'');
+  assert.equal(await l.locator('#stars [aria-pressed=true],#tags [aria-pressed=true]').count(),0);
+  assert.ok(!await l.isChecked('#keep'));
   await l.fill('#rewrite','朋友专用短句，谢谢你啦。');await l.check('#rememberEdit');
+  let learns=0;
+  l.on('request',req=>{if(req.url().endsWith('/api/learn'))learns++});
+  // The server saved the rating, but the browser lost the first receipt.
+  let payload;
+  await l.route('**/api/ratings',async route=>{
+   payload=route.request().postData();
+   await route.fetch();
+   await route.abort();
+  },{times:1});
+  await l.locator('#stars button').nth(3).click();await l.check('#keep');
+  await l.click('#save');await l.waitForFunction(()=>!document.querySelector('#save').disabled);
+  await l.evaluate(()=>{db.profiles=structuredClone(db.profiles)});
+  const retry=l.waitForRequest(req=>req.url().endsWith('/api/ratings'));
   await save(l);
+  assert.equal((await retry).postData(),payload);
+  assert.equal(learns,1);
   const prefs=await l.evaluate(()=>JSON.stringify(localStorage));
   assert.ok(!prefs.includes(key)&&!prefs.includes('朋友专用短句'));
   await l.click('#openPrefs');assert.match(await l.innerText('#weights'),/朋友/);await l.click('#donePrefs');
@@ -90,14 +117,18 @@ async function run(){
   await r.waitForFunction(()=>document.querySelector('#provider').options.length>0);
   assert.ok(await r.isHidden('#historyTab'));await config(r);
   await r.click('#scenario');await r.locator('#cases button').first().click();
-  await r.check('#blind');await r.click('#generate');await r.click('#intents [data-v=accept]');
+  await r.check('#blind');await r.click('#generate');
+  await r.waitForFunction(()=>document.activeElement?.parentElement?.id==='intents');
+  await r.click('#intents [data-v=accept]');
   await r.click('#generate');await r.waitForSelector('.candidate');
   assert.ok(await r.isHidden('#decision'));assert.equal(calls,1);assert.ok(await r.isHidden('#copy'));assert.ok(await r.isHidden('#explain'));
   assert.equal(await r.locator('.candidate').count(),2);
+  await r.locator('#stars button').first().click();
   for(const c of await r.locator('.candidate').all()){
    if((await c.innerText()).includes('八点半'))await c.locator('.bad').click();
    else {await c.locator('.good').click();await c.locator('.pick').click()}
   }
+  assert.equal(await r.locator('#stars [aria-pressed=true]').count(),1);
   assert.ok(await r.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   if(process.env.JEV_PREVIEW)await r.screenshot({path:path.join(process.env.JEV_PREVIEW,'coop-small.png'),fullPage:true});
   await save(r);await l.click('#historyTab');

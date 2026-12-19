@@ -2,24 +2,39 @@
 import json
 import re
 
-from .cooperative import prepare, options, evaluate_choices, Problem, STRATEGIES
+from .cooperative import prepare, normalize_drafts, evaluate_choices, Problem, STRATEGIES
 from .recommend import _features, _turns, inspect_context, learn, dialogue_cue
 from .reply_evidence import analyze
 
 ME = ('我', '本人', 'me')
-CONTACT_STOP = re.compile(r"(?:请勿打扰|不想聊了|别再发了|stop\s*contacting|leave\s*me\s*alone|do\s*not\s*contact)", re.I)
 COMMITMENT = re.compile(r'可以吧[？?。]?$|帮你报了名|把你.{0,5}报上去|替你报名|就这么定了[？?]$')
 KEY = re.compile(r'sk-[a-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{30,}|Bearer\s+\S{10,}',re.I)
 
 
 def transcript(messages, keep, target):
     """Use trusted OCR bubble roles. Text cannot create a new turn via an embedded label."""
+    if type(keep) is not int or keep <= 0:
+        raise ValueError('上下文条数必须为正整数')
     rows = list(messages[-keep:])
     if target:
         matches = [i for i,(who,_,name) in enumerate(rows) if who=='her' and name == target]
         if not matches:
             return ''
-        rows = rows[:matches[-1]+1]
+        # A later outgoing bubble means the selected turn may already be answered.
+        if any(who != 'her' for who, _, _ in rows[matches[-1]+1:]):
+            return ''
+        # Keep my answers only when the preceding incoming bubble was from this target.
+        # Otherwise a deadline I gave someone else could survive the speaker filter.
+        selected = []
+        speaker = None
+        for row in rows:
+            if row[0] == 'her':
+                speaker = row[2]
+            elif row[0] != 'me':
+                return ''
+            if speaker == target:
+                selected.append(row)
+        rows = selected
     lines = []
     for who,text,name in rows:
         if who not in ('me', 'her'):
@@ -39,7 +54,7 @@ def plan(message, intent='', reserve=None):
         raise ValueError('请缩短或检查聊天内容')
     turns = list(_turns(message))
     context = inspect_context(message)
-    if context['boundary'] or any(CONTACT_STOP.search(t) for role,t in turns if role not in ME):
+    if context['boundary']:
         return dict(status='boundary', note='对方表达了暂停联系的意愿，暂不回复。')
     if not turns or turns[-1][0] in ME or intent=='wait':
         return dict(status='wait', note='暂不回复，等待对方的新消息。')
@@ -62,18 +77,34 @@ def _unique(pairs):
     return obj
 
 
-def _parse(raw,message):
-    if not raw or len(raw)>16000 or KEY.search(raw):
+def _valid_quotes(quotes, message):
+    """Check types before deduplication so malformed lists fail validation cleanly."""
+    if type(quotes) is not list or not 1 <= len(quotes) <= 3:
+        return False
+    seen = set()
+    for quote in quotes:
+        if (type(quote) is not str or not quote.strip() or len(quote)>160
+                or quote not in message or quote in seen):
+            return False
+        seen.add(quote)
+    return True
+
+
+def _parse(raw, message):
+    if type(raw) is not str or not raw or len(raw)>16000 or KEY.search(raw):
         raise ValueError('响应不可用')
-    r = json.loads(raw, object_pairs_hook=_unique)
-    if (type(r) is not dict or set(r)!={'action','uncertain','quotes','candidates'}
-            or r['action'] not in ('reply','wait','clarify','respect_boundary')
-            or type(r['uncertain']) is not bool or type(r['quotes']) is not list
-            or not 1<=len(r['quotes'])<=3 or len(set(r['quotes']))!=len(r['quotes'])
-            or any(type(q) is not str or not q.strip() or len(q)>160 or q not in message for q in r['quotes'])
-            or type(r['candidates']) is not list or len(r['candidates'])>3):
+    try:
+        result = json.loads(raw, object_pairs_hook=_unique)
+    except RecursionError:
+        raise ValueError('响应层级过深') from None
+    if (type(result) is not dict
+            or set(result)!={'action','uncertain','quotes','candidates'}
+            or result['action'] not in ('reply','wait','clarify','respect_boundary')
+            or type(result['uncertain']) is not bool
+            or not _valid_quotes(result['quotes'], message)
+            or type(result['candidates']) is not list or len(result['candidates'])>3):
         raise ValueError('需要来自当前聊天的有效引用和草稿')
-    return r
+    return result
 
 
 def finish(message, intent, reserve, raw, memory, sanitize=None):
@@ -86,14 +117,15 @@ def finish(message, intent, reserve, raw, memory, sanitize=None):
         return dict(action=r['action'], candidates=[], quotes=r['quotes'], uncertain=True,
                     blocked=len(r['candidates']),strategies=[],scope='',note='模型建议先等待。')
     try:
-        drafts = options(json.dumps(r['candidates'],ensure_ascii=False))
+        drafts = normalize_drafts(r['candidates'])
     except Problem:
         raise ValueError('草稿无效') from None
     if any(len(c['text'])>600 or KEY.search(c['text']) for c in drafts):
         raise ValueError('草稿无效')
     if sanitize:
         drafts = [d for d in drafts if sanitize(d['text'])]
-    actual = intent or 'auto'
+    # The model may narrow an automatic reply to a question, never override a user decision.
+    actual = intent or ('clarify' if r['action']=='clarify' else 'auto')
     ctx = inspect_context(message)
     proof = analyze(message, actual=='accept' and ctx['deadline'] is not None)
     uncertain = uncertain or bool(proof.unclear)

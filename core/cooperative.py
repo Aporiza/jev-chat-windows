@@ -102,6 +102,11 @@ def options(answer):
         values = json.loads(clean)
     except ValueError:
         values = [clean] if not clean.startswith(('[','{')) and '\n' not in clean else []
+    return normalize_drafts(values)
+
+
+def normalize_drafts(values):
+    """Validate decoded drafts once for both the website and the native clients."""
     invalid=Problem(502,'模型未按要求返回候选列表，请重试或切换基础代拟。')
     if type(values) is not list or not 1<=len(values)<=3:
         raise invalid
@@ -118,16 +123,20 @@ def options(answer):
 
 def evaluate_choices(message, choices, intent, reserve, prefs, favored):
     from core.recommend import _features
-    texts=[c['text'] for c in choices]
-    before=rank(message,texts,intent,reserve,prefs,verify=False)
-    preferred={c['text'] for c in choices if c['strategy']==favored}
-    after=rank(message,texts,intent,reserve,prefs,preferred=preferred)
-    # Indexes refer to the original model output, even after filtering or shuffling.
-    order=[texts.index(t) for t in after['allowed']]
+    # Preserve original indices for the blind evaluation. A duplicate must not
+    # give its own strategy bonus to the first occurrence of the same reply.
+    texts = [c['text'].strip() for c in choices]
+    first_index = {}
+    for i, text in enumerate(texts):
+        first_index.setdefault(text, i)
+    preferred = {text for text,i in first_index.items() if choices[i]['strategy']==favored}
+    before = rank(message, texts, intent, reserve, prefs, verify=False)
+    after = rank(message, texts, intent, reserve, prefs, preferred=preferred)
+    order = [first_index[text] for text in after['allowed']]
     for i,c in enumerate(choices):
         c.update(eligible=i in order,features=_features(c['text']))
     return dict(reply=after['reply'] or '【没有合适的回复，建议先核对】',
                 action='reply' if order else 'abstain', features=after['features'] if order else None,
                 reasons=after['reasons'],proof=after['proof'],blocked=after['blocked'],
-                choices=choices,order=order,baseline=texts.index(before['reply']) if before['reply'] else None,
+                choices=choices,order=order,baseline=first_index.get(before['reply']) if before['reply'] else None,
                 recommended=order[0] if order else None,candidate_count=len(choices))

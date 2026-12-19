@@ -134,6 +134,27 @@ public class SmokeTest {
             });
         }
     }
+    @Test public void switchingChatsDiscardsPrivatePreferencesAndAutoConsent() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                Session s = session();
+                s.edit("Synthetic：上一个聊天");
+                s.preferences("上一个聊天的目标", "上一个聊天的语气");
+                s.automatic = true;
+                long previous = s.contextRevision();
+                find(activity.getWindow().getDecorView(), "切换聊天 / 清空旧上下文").performClick();
+                assertTrue(s.contextRevision() > previous);
+                assertFalse(s.automatic);
+                assertEquals("", s.text);
+                assertEquals("准确、尊重边界地回应", s.goal);
+                assertEquals("礼貌简短", s.tone);
+                assertNull(s.reply);
+                assertNull(s.decision);
+                assertFalse(s.gate.busy());
+            });
+        }
+    }
+
     @Test public void confirmationStaysLocalAndExpiresOnManualCorrection() throws Exception {
         new SettingsStore(context).save("https://example.invalid/v1/chat/completions",
                 "synthetic-only", "synthetic-not-a-real-api-key", false, true);
@@ -438,7 +459,11 @@ public class SmokeTest {
         UiDevice device = UiDevice.getInstance(instrumentation);
         // 共享仍全屏，OCR 区域裁掉动态系统栏，避免分钟变化使“静态画面”失效。
         // SyntheticCaptureActivity 中文基线为画布 y=220/320；CI 竖/横屏均位于此区域内。
-        main(() -> { session().top = 12; session().bottom = 82; });
+        main(() -> {
+            session().top = 12;
+            session().bottom = 82;
+            session().edit("Synthetic：录屏前的手工文本");
+        });
         Intent intent = new Intent().setClassName(context, "org.jevchat.mobile.SyntheticCaptureActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try (ActivityScenario<Activity> scenario = ActivityScenario.launch(intent)) {
             UiObject2 begin = device.wait(Until.findObject(By.text("Synthetic · 系统录屏授权")), 5000);

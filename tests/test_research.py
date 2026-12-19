@@ -258,6 +258,15 @@ class ResearchTests(unittest.TestCase):
         export_csv(rows, Path(self.tmp.name, "events.csv"))
         self.assertIn("participant", Path(self.tmp.name, "events.csv").read_text(encoding="utf-8-sig"))
 
+    def test_aborted_trial_cannot_also_count_as_a_success(self):
+        self.session.start(True, None)
+        self.session.begin_trial()
+        self.session.confirm(True)
+        rows = load_events(self.session.path)
+        next(r for r in rows if r["event"] == "trial_end")["status"] = "aborted"
+        with self.assertRaises(ValueError):
+            validate(rows)
+
     def test_truncated_json_is_rejected_instead_of_silently_removed(self):
         path = Path(self.tmp.name, "broken.jsonl")
         path.write_text('{"secret":', encoding="utf-8")

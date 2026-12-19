@@ -9,6 +9,14 @@ from .llm import chat
 from .providers import DRAFT_PROVIDERS
 
 
+def _display_status(reply):
+    if reply['action']=='respect_boundary':
+        return 'boundary'
+    if not reply['candidates']:
+        return 'wait'
+    return 'uncertain' if reply['uncertain'] else 'complete'
+
+
 def assist(messages, config, target=None, intent='', reserve=None, memory='{}', is_current=lambda: True):
     budget = _Budget(30,is_current)
     budget.check()
@@ -36,9 +44,8 @@ def assist(messages, config, target=None, intent='', reserve=None, memory='{}', 
                                  sanitize=lambda t: bool(_sanitize([t],suspects,recent)))
     budget.remaining()
     candidates = native['candidates']
-    best = 0 if candidates and not native['uncertain'] else None
-    status = ('boundary' if native['action']=='respect_boundary' else 'wait' if not candidates
-              else 'uncertain' if native['uncertain'] else 'complete')
+    status = _display_status(native)
+    best = 0 if status=='complete' else None
     result.update(native=native, candidates=candidates, status=status, best_index=best,
                   best_reply=candidates[best] if best is not None else None,generated_at=time())
     return result

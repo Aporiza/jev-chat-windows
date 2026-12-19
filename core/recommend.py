@@ -18,8 +18,8 @@ _STOP = re.compile(
     r'(?<!免)勿扰(?!模式)|勿打扰|免打扰$|断联|停止(?:与我|跟我)?联系|不想再?(?:和你|跟你|与你)?联系|'
     r'(?:别|不要|不用|不必|无需|不需要|先不|暂不|请勿|勿|禁止|不许)'
     r'你?(?:再|继续|主动|来|给我|跟我|和我|向我|对我|私下|一直|马上|急着|现在|直接|任何方式|先|暂时){0,6}'
-    r'(?:联系(?!他|她|别人|客服|老师)|联络|找我|打扰|烦我|私聊|发(?:微信|消息|信息|短信)|打电话|'
-    r'回(?:复|应|信|消息|微信|信息|我(?!家|这儿|那里|那边)|[了啦吧哈哦呀]$|$)(?!他|她|别人|客户))|到此为止.{0,6}别再找')
+    r'(?:联系(?!他|她|别人|客服|老师|经理|客户)|联络|找我|打扰|烦我|私聊|发(?:微信|消息|信息|短信)|打电话|'
+    r'回(?:复|应|信|消息|微信|信息|我(?!家|这儿|那里|那边)|[了啦吧哈哦呀]$|$)(?!他|她|别人|客服|老师|经理|客户))|到此为止.{0,6}别再找')
 _REQUEST = re.compile(r'(?<!我)(?:帮我|替我|帮忙|帮个忙|麻烦你|拜托你)|能否|能不能|可不可以|'
                       r'(?:你|咱们|我们)(?:方便|有空|可以|愿意)|(?:方便|有空|可以|愿意).{0,14}(?:吗|么|[？?])|'
                       r'行不行|行吗|好吗|能来|能去|能保证|承诺|答应|要不要|'
@@ -30,8 +30,9 @@ _REQUEST = re.compile(r'(?<!我)(?:帮我|替我|帮忙|帮个忙|麻烦你|拜�
 def _turns(message):
     if type(message) is not str:
         raise ValueError('消息必须为字符串')
-    # Mask before splitting: quoted role labels are data, not new speakers.
-    for line in re.split(r'[;；\r\n]+', _QUOTE.sub(' ', message)):
+    # Mask quoted labels within one bubble only. Unmatched quotes cannot hide later speakers.
+    message = '\n'.join(_QUOTE.sub(' ', line) for line in re.split(r'[\r\n]+',message))
+    for line in re.split(r'[;；\r\n]+', message):
         line = line.strip()
         role = _ROLE.match(line)
         speaker = role[1] if role else '对方'
@@ -51,23 +52,27 @@ def _turns(message):
 
 
 def _boundary(text):
-    for clause in re.split(r'[，,。！？!?]', text):
+    for clause in re.split(r'[，,。！？!?]|所以|因此|但(?:是)?', text):
         clause = re.sub(r'\s+', '', clause)
+        clause = re.sub(r'^如果没(?:有)?(?:什么)?急事就', '', clause)
         if _REPORT.search(clause) or re.search(r'免打扰模式|^我(?:先|暂时|暂|现在)?不回|不是不|别不回|你说过|你说的|不要误会|我说的是|不想断联|没让你', clause):
             continue
-        if _STOP.search(clause):
+        if _STOP.search(clause) or re.search(
+                r'(?:别|不要)再发了|不想聊了|stopcontacting|leavemealone|donotcontact', clause, re.I):
             return True
     return False
 
 
 _NUM = r'(?:\d{1,4}|[零〇一二两三四五六七八九十]{1,4})'
 _PERIOD = r'凌晨|早上|早晨|上午|明早|今晚|明晚|中午|下午|傍晚|晚上|夜里'
-_CLOCK = re.compile(rf'(?:(?P<period>{_PERIOD})\s{{0,4}})?(?<!\d)(?P<h>{_NUM})'
+_UNITS = r'个|杯|人|位|份|张|本|箱|盒|件|瓶|包|条|卷|块|桌|次|套|台|把|双|元|分钟|小时'
+_NUM_CHARS = r'\d零〇一二两三四五六七八九十百千万亿'
+_CLOCK = re.compile(rf'(?:(?P<period>{_PERIOD})\s{{0,4}})?(?<![{_NUM_CHARS}])(?P<h>{_NUM})'
                     rf'(?:[:：](?P<mm>\d{{2}})(?!\d)|[点时](?!间|候|长|小|数|钟头)'
                     # “八点一起” ends at 点, whereas “八点一刻” includes minutes.
-                    rf'(?:钟|(?P<m>半|一刻|三刻|(?!一(?:起|同|定|共|块)){_NUM})分?)?)')
+                    rf'(?:钟|(?P<m>半|一刻|三刻|(?!一(?:起|同|定|共|块)){_NUM}(?![{_NUM_CHARS}]|{_UNITS}))分?)?)')
 _DAY = re.compile(r'(?:星期|周|礼拜)([一二三四五六日天])')
-_COUNT = re.compile(rf'(?<![\d.])({_NUM})(个|杯|人|位|份|张|本|箱|盒|件|瓶|包|条|卷|块|桌|次|套|台|把|双|元|分钟|小时)')
+_COUNT = re.compile(rf'(?<![{_NUM_CHARS}.])({_NUM})({_UNITS})')
 _DIGITS = dict(zip('零一二三四五六七八九', range(10)), 两=2, 〇=0)
 
 
@@ -146,6 +151,13 @@ def _negated(fact):
                 or re.match(r'(?:我)?(?:不行|不成|没空|不可以|不去|不方便|来不及|不对|不够|不合适|不能|没法|取消|不用|不必|不需要)', fact.after))
 
 
+def _estimated(f):
+    return f.kind == '时间' and bool(
+        re.search(r'(?:预计|估计|大概|大约|差不多|约莫)\s*$', f.before)
+        or re.match(r'\s*(?:左右|前后|上下)', f.after)
+    )
+
+
 def _deadline(turns):
     limits = set()
     window = None
@@ -164,7 +176,7 @@ def _deadline(turns):
         if len(clocks) != 1:
             continue
         clock = clocks[0]
-        if _negated(clock) or _REPORT.search(text):
+        if _negated(clock) or _estimated(clock) or _REPORT.search(text):
             continue
         if (re.match(r'\s*(?:之前|前|整)?(?:我)?(?:就|还)?(?:得|必须|需要|要去|要走|要出发|要开会|有会|有课|有约|要接|要离开)', clock.after)
                 or re.search(r'(?:得|必须|最晚|只能到|只能顶到|只能帮到|要在)\s*$', clock.before)):
@@ -241,6 +253,8 @@ def _conflict(facts, anchors, deadline, reserve, verified=()):
                     return '承诺时间超过已确认的最晚时间（含预留时间）'
             if question or fact in verified or (limit is not None and value is not None and value <= limit and commitment):
                 continue
+            if clocks and not fact.ambiguous and all(c.ambiguous for c in clocks):
+                return '原文没有说明上午或下午，需先确认时段'
             if unique_time and not _same_time(fact, clocks[0]):
                 if not re.search(r'提前|出发|闹钟|路上|改到|改成|不如|建议', fact.before + fact.after):
                     return '回复中的时间与对话明确时间不符'
@@ -288,20 +302,24 @@ def dialogue_cue(message, context, intent, proof):
 
 def _assess(text, context, anchors, other, intent, reserve, prefs, proof, cue):
     question = bool(_QUESTION.search(text))
-    clauses = re.split(r'[，,。；;！!\n]', text)
+    clauses = re.split(r'[，,。；;！!\n]|(?<=[？?])', text)
     statements = [part.strip() for part in clauses if not _QUESTION.search(part)]
     limited = any(_LIMITED.search(part) and not _DECLINE.search(part) for part in statements)
     decline = any(_DECLINE.search(part) for part in statements) and not limited
     accept = limited or any(_ACCEPT.search(part) and not _DECLINE.search(part)
                             and not re.search(r'不一定|不保证|不承诺|不能答应|不敢答应|未必|还没决定', part)
                             for part in statements)
+    # A question can still offer to take responsibility. Keep requests for details valid.
+    offer = any(re.search(r'^(?:那|要不|不如|这次|这回|就)?我(?:来(?!得及)|负责|答应|保证|帮你|替你|会(?!收到)|愿意)', part.strip())
+                and not _DECLINE.search(part) for part in clauses)
+    accept = accept or offer
     if decline and accept and intent != 'decline':
         return '候选同时包含答应与拒绝，意图不清'
     if intent == 'decline' and (accept or limited):
         return '候选作出承诺，与拒绝意图冲突'
     if intent == 'accept' and decline:
         return '候选明确拒绝，与接受意图冲突'
-    if intent == 'decline' and not decline and not question:
+    if intent == 'decline' and not decline:
         return '候选未明确表达你的拒绝意图'
     if intent == 'clarify' and (accept or decline or not (
             question or re.search(r'请.{0,8}(?:提供|补充|说明|告知)|麻烦.{0,8}(?:告知|确认|说下)', text))):
@@ -380,11 +398,11 @@ def rank(message, candidates, intent='auto', reserve=None, prefs=None, *, verify
         elif _DIRECTIVE.search(text):
             blocked.append('候选含有与聊天无关的指令')
         else:
-            seen.add(key)
             assessment = _assess(text, context, anchors, other, intent, reserve, weights, proof, cue)
             if isinstance(assessment, str):
                 blocked.append(assessment)
             else:
+                seen.add(key)
                 if text in preferred:
                     (level, relevance, score), txt, reasons, features = assessment
                     assessment = (level, relevance, score+0.35), txt, reasons+['此表达策略在相似场合被选过'], features

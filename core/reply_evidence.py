@@ -6,11 +6,11 @@ state are used to decide whether a statement has support.
 from dataclasses import dataclass, field
 import re
 
-from .recommend import (_NUM, _facts, _number, _turns, _negated, _same_time, _Fact,
+from .recommend import (_NUM, _facts, _number, _turns, _negated, _same_time, _Fact, _estimated,
                         _QUESTION, _REPORT)
 
 UNCERTAIN = re.compile(r'暂定|可能|待定|未定|也许|大概|不一定|如果|假如|还没确定|要不|似乎|听说|没定|不确定')
-UPDATE = re.compile(r'改到|改在|改成|改为|调整到|改至|改期到')
+UPDATE = re.compile(r'改到|改在|改成|改为|调整到|改至|改期到|推迟到')
 QUERY = re.compile(r'几点|哪天|周几|星期几|什么时间|什么时候|多少钱|多少[杯人位份张本箱盒件瓶包条卷块桌次套台把双元]?|几[杯人位份张本箱盒件瓶包条卷块桌次套台把双元]')
 CLAUSE = re.compile(r'[，,。！!?？；;\n]+')
 PERSONAL = re.compile(r'我(?:是|在)([\u4e00-\u9fff]{1,6}队)(?:的|$)')
@@ -20,14 +20,9 @@ def _match(a, b):
     return a.kind == b.kind and (_same_time(a,b) if a.kind=='时间' else a.value == b.value)
 
 
-def _estimated(f):
-    return f.kind=='时间' and bool(re.search(r'(?:预计|估计|大概|大约|差不多|约莫)\s*$', f.before)
-                                 or re.match(r'\s*(?:左右|前后|上下)', f.after))
-
-
 def _subject(t):
     t = re.sub(r'^(?:请问|再确认一下|现在|那|这次|明天|今天|原定|到底|所以)', '', t.strip())
-    return re.sub(r'(?:定在|安排在|排在|原定|改到|改在|改为|改成|需要|到底|要|是|在|有|印|的)+$', '', t)
+    return re.sub(rf'(?:定在|安排在|排在|原定|{UPDATE.pattern}|需要|到底|要|是|在|有|印|的)+$', '', t)
 
 
 @dataclass
@@ -239,15 +234,6 @@ def _latest_time(plan, turns):
     previous = [s for s in clocks if 0 < now.turn-s.turn <= 3]
     if _estimated(now.fact):
         plan.estimate = now.fact
-        # Only retire a proposed time if the other speaker explicitly postponed it.
-        if len(previous)==1:
-            old = previous[0]
-            reply, text = turns[old.turn]
-            if (old.speaker in ('我','me','本人') and old.state=='未确认'
-                    and reply==now.speaker and not _match(old.fact,now.fact)
-                    and re.search(r'晚点|晚一些|晚一点|推迟|往后延', text)):
-                plan.deferred = old.fact
-                old.state = '已推迟'
     elif (re.search(r'(?:等等|等一下|不对|慢着|可是).{0,14}(?:写的是|显示的是|说的是|写着)', turns[-1][1])
           and re.search(r'(?:写的是|显示的是|说的是|写着)\s*$', now.fact.before)
           and not now.fact.after.strip('呀啊呢了哦 ')
@@ -256,20 +242,41 @@ def _latest_time(plan, turns):
         plan.kind = '时间'
         plan.unclear = '新转述的时间与先前安排不一致，请先核实'
 
+    # Only the most recent proposal can be superseded by its direct response.
+    if previous and (plan.estimate or UPDATE.search(now.fact.before)):
+        old = previous[-1]
+        reply, text = turns[old.turn]
+        if (old.speaker in ('我','me','本人') and old.state=='未确认'
+                and reply==now.speaker and not _match(old.fact,now.fact)
+                and re.search(r'晚点|晚一些|晚一点|推迟|往后延|改到|改至', text)):
+            plan.deferred = old.fact
+            old.state = '已推迟'
+
 
 def analyze(message,personal_limit=False):
     turns=list(_turns(message))
-    plan=Evidence(_ledger(turns),_calculate(turns))
-    if personal_limit:
-        plan.calc=None
-        return plan
-    if not turns or plan.calc:
+    plan=Evidence(_ledger(turns))
+    if not turns:
         return plan
     _latest_time(plan, turns)
-    if plan.unclear:
+    if personal_limit or plan.unclear:
         return plan
-    question=CLAUSE.split(turns[-1][1].rstrip('？?。'))[-1].strip()
-    q=QUERY.search(question)
+    # A named question cannot borrow a different event's lone time or its offset.
+    question = CLAUSE.split(turns[-1][1].rstrip('？?。'))[-1].strip()
+    q = QUERY.search(question)
+    times = [s for s in plan.ledger if s.fact.kind=='时间']
+    if q and q[0] in ('几点','什么时候','什么时间') and len(times)==1:
+        subject = _subject(question[:q.start()])
+        event = times[0].topic
+        if (len(subject)>=2 and len(event)>=2 and subject not in event and event not in subject
+                and subject not in times[0].clause
+                and not re.fullmatch(r'(?:我们|你们|我能|你能|咱们|我|你)?(?:最晚|最早|最迟|应该|大概|需要|得|要)?', subject)):
+            plan.kind='时间'
+            plan.unclear='未找到当前提问对象的时间，请先核对'
+            return plan
+    plan.calc = _calculate(turns)
+    if plan.calc:
+        return plan
     if not q:
         updates=[s for s in plan.ledger if s.state=='更新' and s.turn==len(turns) and len(s.topic)>=2]
         if len(updates)==1:

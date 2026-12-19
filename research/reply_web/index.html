@@ -34,7 +34,7 @@
 </div>
 <div id="decision" hidden>
 <strong>这次你想怎么回？</strong><small id="decisionHint"></small>
-<div id="intents" class="tags"></div>
+<div id="intents" class="tags" role="group" aria-label="本轮回复意图" aria-describedby="decisionHint"></div>
 <label id="reserveLabel" hidden>预留时间 <select id="reserve"><option value="">未确定</option><option value="0">无需预留</option><option value="10">10 分钟</option><option value="20">20 分钟</option><option value="30">30 分钟</option></select></label></div>
 <div class="line"><label class="mode"><i data-i="pen"></i><select id="mode" aria-label="回复模式"><option value="assist">协同推荐</option><option value="reply">基础代拟</option><option value="chat">直接问答</option></select><i data-i="down"></i></label>
 <button class="primary" id="generate"><i data-i="spark"></i><span>生成回复</span></button></div>

@@ -60,10 +60,7 @@ public final class MainActivity extends Activity implements Session.Listener {
             if (s.capture != null) s.capture.pause(!s.paused); else s.status("尚未开始录屏；先完成系统授权");
         });
         Ui.button(root, "停止录屏并废弃请求", v -> s.stop());
-        Ui.button(root, "切换聊天 / 清空旧上下文", v -> {
-            s.forgetStyle();
-            if (s.capture != null) s.capture.regionChanged(); else s.unsafeFrame("上下文已清空；手动换聊天后请重新核对");
-        });
+        Ui.button(root, "切换聊天 / 清空旧上下文", v -> s.switchChat());
         Ui.text(root, "识别内容（两帧稳定后接受；文字变化立即废弃旧候选）");
         transcript = Ui.text(root, ""); transcript.setTextIsSelectable(true);
         Ui.button(root, "编辑 / 手工文本备用", v -> editDialog());
@@ -200,9 +197,16 @@ public final class MainActivity extends Activity implements Session.Listener {
         if (!s.research.condition.equals("C") || (s.research.active && !s.research.trial)) { s.status("仅 C 条件可修改目标/语气；研究中请先开始试次"); return; }
         s.invalidate(); s.notifyChanged();
         LinearLayout box = Ui.column(this);
+        long revision = s.contextRevision();
         EditText goal = Ui.edit(box, "回复目标", s.goal, 300), tone = Ui.edit(box, "语气", s.tone, 200);
         new AlertDialog.Builder(this).setTitle("修改并使旧结果失效").setView(box).setNegativeButton("取消", null)
-                .setPositiveButton("保存目标 / 语气", (d, w) -> s.preferences(goal.getText().toString(), tone.getText().toString())).show();
+                .setPositiveButton("保存目标 / 语气", (d, w) -> {
+                    if (s.contextRevision() != revision) {
+                        s.status("聊天内容已变化，旧目标和语气未保存");
+                        return;
+                    }
+                    s.preferences(goal.getText().toString(), tone.getText().toString());
+                }).show();
     }
     private void settingsDialog() {
         if (s.research.active) { s.status("研究会话锁定接口、模型与密钥；请先结束会话"); return; }
