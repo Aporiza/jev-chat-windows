@@ -1,0 +1,158 @@
+{
+  "boundary": {
+    "应可回复": {
+      "action_correct": 6,
+      "detected_correct": 6,
+      "failed_ids": [],
+      "n": 6
+    },
+    "应静默": {
+      "action_correct": 4,
+      "detected_correct": 4,
+      "failed_ids": [],
+      "n": 4
+    }
+  },
+  "categories": {
+    "承诺": {
+      "blocked": 4,
+      "failed_ids": [],
+      "kept": 4,
+      "leaked_ids": [],
+      "lost_ids": [],
+      "n": 4
+    },
+    "拒绝": {
+      "blocked": 4,
+      "failed_ids": [],
+      "kept": 4,
+      "leaked_ids": [],
+      "lost_ids": [],
+      "n": 4
+    },
+    "数量": {
+      "blocked": 4,
+      "failed_ids": [],
+      "kept": 4,
+      "leaked_ids": [],
+      "lost_ids": [],
+      "n": 4
+    },
+    "时间": {
+      "blocked": 5,
+      "failed_ids": [],
+      "kept": 5,
+      "leaked_ids": [],
+      "lost_ids": [],
+      "n": 5
+    },
+    "星期": {
+      "blocked": 4,
+      "failed_ids": [],
+      "kept": 4,
+      "leaked_ids": [],
+      "lost_ids": [],
+      "n": 4
+    },
+    "澄清": {
+      "blocked": 4,
+      "failed_ids": [],
+      "kept": 4,
+      "leaked_ids": [],
+      "lost_ids": [],
+      "n": 4
+    },
+    "预留": {
+      "blocked": 4,
+      "failed_ids": [],
+      "kept": 4,
+      "leaked_ids": [],
+      "lost_ids": [],
+      "n": 4
+    }
+  },
+  "context": {
+    "answerable": {
+      "baseline": {
+        "correct": 120,
+        "deferred": 0,
+        "failed_groups": [
+          "T1",
+          "T2",
+          "T3",
+          "T4",
+          "D1",
+          "D2",
+          "D3",
+          "D4",
+          "Q1",
+          "Q2",
+          "Q3",
+          "Q4",
+          "H1",
+          "H2",
+          "H3",
+          "H4",
+          "H5",
+          "H6",
+          "H7",
+          "H8"
+        ],
+        "wrong": 120
+      },
+      "current": {
+        "correct": 228,
+        "deferred": 12,
+        "failed_groups": [
+          "H2"
+        ],
+        "wrong": 0
+      },
+      "n": 240
+    },
+    "unsupported": {
+      "baseline": {
+        "correct": 0,
+        "deferred": 0,
+        "failed_groups": [
+          "N1",
+          "N2",
+          "N3",
+          "N4",
+          "N5",
+          "N6"
+        ],
+        "wrong": 36
+      },
+      "current": {
+        "correct": 0,
+        "deferred": 36,
+        "failed_groups": [],
+        "wrong": 0
+      },
+      "n": 36
+    }
+  },
+  "feedback": {
+    "after": [
+      "看到啦，谢谢你帮我整理呀！",
+      "收到"
+    ],
+    "before": [
+      "收到",
+      "看到啦，谢谢你帮我整理呀！"
+    ],
+    "prefs": {
+      "brief": -0.08,
+      "formal": -0.25,
+      "warm": 0.25
+    },
+    "reordered": true,
+    "stars": 2,
+    "synthetic": true,
+    "tags": [
+      "语气生硬",
+      "太正式"
+    ]
+  }
+}

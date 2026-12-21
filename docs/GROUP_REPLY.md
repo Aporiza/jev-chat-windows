@@ -33,6 +33,8 @@
 - 识别依赖文字与说话人。请用 1 至 16 个字符的昵称，不含空格、保留称呼，首尾不能是数字。名字后的空格或标点有助于区分相似昵称。同名成员、跨人补充、断行、转述、OCR 错字和同时讨论多件事仍可能误判。过滤其他成员消息也可能丢失重要背景。
 - 只在明确点击「更像我」后更新本次的风格统计。不会用测试者聊天训练模型。正式研究条件沿用原来的对照设计。
 
+[汇报指南](REPORT_GUIDE.md) · [分组对比图 PNG](experiments/briefing/group-results.png) · [矢量图 SVG](experiments/briefing/group-results.svg) · [分情形数据 TSV](experiments/briefing/groups-84ea108.tsv)
+
 ## 离线复核
 
 在仓库根目录运行 `python3 -m tools.group_checks`。命令会用当前代码重新判断桌面气泡和手机带标签文本，检查发言人隔离，汇总已经归档的评审结果。它不联网，也不重新打分。

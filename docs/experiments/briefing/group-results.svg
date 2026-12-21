@@ -1,0 +1,51 @@
+<svg width="1600" height="900" viewBox="0 0 1600 900" xmlns="http://www.w3.org/2000/svg" role="img">
+<title>群聊的改善主要来自找对提问者</title><desc>两轮匿名评审交换候选顺序。同一组只计一次，两次结论不同归入分歧。</desc>
+<g font-family="Arial, Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<rect x="0" y="0" width="1600" height="900" fill="#f4f7f5" rx="0"/>
+<text x="64" y="65" font-size="22" font-weight="700" fill="#00745f" text-anchor="start">JEV CHAT    /    智能回复推荐</text>
+<text x="1536" y="65" font-size="22" font-weight="500" fill="#455f68" text-anchor="end">群聊专项　/　600 条合成对话　·　240 组配对</text>
+<text x="62" y="139" font-size="49" font-weight="700" fill="#132f39" text-anchor="start">群聊的改善主要来自找对提问者</text>
+<text x="64" y="192" font-size="26" font-weight="400" fill="#455f68" text-anchor="start">两轮匿名评审交换候选顺序。同一组只计一次，两次结论不同归入分歧。</text>
+<rect x="770" y="233" width="22" height="22" fill="#00745f" rx="4"/>
+<text x="804" y="253" font-size="22" font-weight="500" fill="#132f39" text-anchor="start">新版胜</text>
+<rect x="957" y="233" width="22" height="22" fill="#b2542b" rx="4"/>
+<text x="991" y="253" font-size="22" font-weight="500" fill="#132f39" text-anchor="start">旧版胜</text>
+<rect x="1144" y="233" width="22" height="22" fill="#91a9bd" rx="4"/>
+<text x="1178" y="253" font-size="22" font-weight="500" fill="#132f39" text-anchor="start">平局</text>
+<rect x="1331" y="233" width="22" height="22" fill="#39445c" rx="4"/>
+<text x="1365" y="253" font-size="22" font-weight="500" fill="#132f39" text-anchor="start">分歧</text>
+<rect x="64" y="278" width="1472" height="120" fill="white" rx="16"/>
+<text x="94" y="326" font-size="27" font-weight="700" fill="#132f39" text-anchor="start">全部配对</text>
+<text x="94" y="365" font-size="22" font-weight="400" fill="#455f68" text-anchor="start">240 组</text>
+<rect x="405" y="302" width="884.4" height="31" fill="#00745f" rx="0"/>
+<text x="405" y="373" font-size="23" font-weight="600" fill="#132f39" text-anchor="start">新版胜  198</text>
+<rect x="1289.4" y="302" width="111.67" height="31" fill="#b2542b" rx="0"/>
+<text x="682" y="373" font-size="23" font-weight="600" fill="#132f39" text-anchor="start">旧版胜  25</text>
+<rect x="1401.07" y="302" width="31.27" height="31" fill="#91a9bd" rx="0"/>
+<text x="959" y="373" font-size="23" font-weight="600" fill="#132f39" text-anchor="start">平局  7</text>
+<rect x="1432.34" y="302" width="44.67" height="31" fill="#39445c" rx="0"/>
+<text x="1236" y="373" font-size="23" font-weight="600" fill="#132f39" text-anchor="start">分歧  10</text>
+<rect x="64" y="413" width="1472" height="120" fill="white" rx="16"/>
+<text x="94" y="461" font-size="27" font-weight="700" fill="#132f39" text-anchor="start">有其他成员插话</text>
+<text x="94" y="500" font-size="22" font-weight="400" fill="#455f68" text-anchor="start">180 组</text>
+<rect x="405" y="437" width="1072.0" height="31" fill="#00745f" rx="0"/>
+<text x="405" y="508" font-size="23" font-weight="600" fill="#132f39" text-anchor="start">新版胜  180</text>
+<text x="682" y="508" font-size="23" font-weight="600" fill="#132f39" text-anchor="start">旧版胜  0</text>
+<text x="959" y="508" font-size="23" font-weight="600" fill="#132f39" text-anchor="start">平局  0</text>
+<text x="1236" y="508" font-size="23" font-weight="600" fill="#132f39" text-anchor="start">分歧  0</text>
+<rect x="64" y="548" width="1472" height="120" fill="white" rx="16"/>
+<text x="94" y="596" font-size="27" font-weight="700" fill="#132f39" text-anchor="start">提问者最后发言</text>
+<text x="94" y="635" font-size="22" font-weight="400" fill="#455f68" text-anchor="start">60 组</text>
+<rect x="405" y="572" width="321.6" height="31" fill="#00745f" rx="0"/>
+<text x="405" y="643" font-size="23" font-weight="600" fill="#132f39" text-anchor="start">新版胜  18</text>
+<rect x="726.6" y="572" width="446.67" height="31" fill="#b2542b" rx="0"/>
+<text x="682" y="643" font-size="23" font-weight="600" fill="#132f39" text-anchor="start">旧版胜  25</text>
+<rect x="1173.27" y="572" width="125.07" height="31" fill="#91a9bd" rx="0"/>
+<text x="959" y="643" font-size="23" font-weight="600" fill="#132f39" text-anchor="start">平局  7</text>
+<rect x="1298.34" y="572" width="178.67" height="31" fill="#39445c" rx="0"/>
+<text x="1236" y="643" font-size="23" font-weight="600" fill="#132f39" text-anchor="start">分歧  10</text>
+<rect x="64" y="707" width="1472" height="93" fill="#e4f4ed" rx="14"/>
+<text x="94" y="745" font-size="25" font-weight="700" fill="#00745f" text-anchor="start">提问者恰好在最后发言时，旧版多胜 7 组。</text>
+<text x="94" y="780" font-size="23" font-weight="400" fill="#132f39" text-anchor="start">交错消息占配对样本的 75%。分组结果提示应分别评估对象选择和措辞质量。</text>
+<text x="64" y="853" font-size="21" font-weight="400" fill="#455f68" text-anchor="start">来源   group-v1 / cases.jsonl     ·     7b325bb     ·     模型生成与评审使用同一模型，样本参与过开发。未测量真人偏好。</text>
+</g></svg>

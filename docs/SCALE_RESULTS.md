@@ -6,6 +6,8 @@
 
 ![四组对照报告预览](experiments/scale-v1/preview.png)
 
+[汇报提纲与样例](REPORT_GUIDE.md) · [三项比较图 PNG](experiments/briefing/main-effects.png) · [矢量图 SVG](experiments/briefing/main-effects.svg) · [主要变化与代价 CSV](experiments/briefing/comparisons.csv)
+
 ## 离线复核
 
 将压缩包放在项目根目录并解压到该目录，打开 `results/report.html` 可以按类别、难度、指标和轮次查看各组候选。需要核对计算时，在项目根目录运行 `python3 -m tools.scale_replay results`。复核使用本轮提交 `5834542` 的算法和提示，不调用模型。

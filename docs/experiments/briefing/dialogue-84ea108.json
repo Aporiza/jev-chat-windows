@@ -1,0 +1,244 @@
+{
+  "split": "holdout",
+  "label_source": "gpt-6.3-astra synthetic preference",
+  "messages": 16,
+  "permutations_per_message": 6,
+  "baseline": {
+    "original_order": 3,
+    "matches": 21,
+    "stable_matches": 1,
+    "abstained": 0
+  },
+  "current": {
+    "original_order": 11,
+    "matches": 59,
+    "stable_matches": 6,
+    "abstained": 0
+  },
+  "rows": [
+    {
+      "message": "ZXM",
+      "reference": "这几个字母啥意思呀",
+      "baseline": {
+        "first": "这是你名字的缩写吗",
+        "matches": 2,
+        "abstained": 0
+      },
+      "current": {
+        "first": "这几个字母啥意思呀",
+        "matches": 6,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "kt",
+      "reference": "你说的kt是啥呀",
+      "baseline": {
+        "first": "是说晚上去唱歌吗",
+        "matches": 0,
+        "abstained": 0
+      },
+      "current": {
+        "first": "你说的kt是啥呀",
+        "matches": 2,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "HLP",
+      "reference": "啥意思呀，没看明白",
+      "baseline": {
+        "first": "你是想让我帮忙吗",
+        "matches": 0,
+        "abstained": 0
+      },
+      "current": {
+        "first": "啥意思呀，没看明白",
+        "matches": 6,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "你好呀",
+      "reference": "你好呀，最近怎么样",
+      "baseline": {
+        "first": "你好呀，找我有事吗",
+        "matches": 0,
+        "abstained": 0
+      },
+      "current": {
+        "first": "你好呀，最近怎么样",
+        "matches": 3,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "晚上好",
+      "reference": "晚上好呀，吃饭没",
+      "baseline": {
+        "first": "晚上好，准备睡了吗",
+        "matches": 0,
+        "abstained": 0
+      },
+      "current": {
+        "first": "晚上好，准备睡了吗",
+        "matches": 2,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "谢谢啦",
+      "reference": "跟我还客气啥呀",
+      "baseline": {
+        "first": "下次记得请我吃饭哦",
+        "matches": 2,
+        "abstained": 0
+      },
+      "current": {
+        "first": "不用谢，应该做的嘛",
+        "matches": 3,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "再见",
+      "reference": "拜拜啦，回头再聊",
+      "baseline": {
+        "first": "拜拜啦，回头再聊",
+        "matches": 2,
+        "abstained": 0
+      },
+      "current": {
+        "first": "拜拜啦，回头再聊",
+        "matches": 3,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "好的呀",
+      "reference": "嗯嗯，那就这么说啦",
+      "baseline": {
+        "first": "那我就先去安排啦",
+        "matches": 2,
+        "abstained": 0
+      },
+      "current": {
+        "first": "嗯嗯，那就这么说啦",
+        "matches": 3,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "中午吃啥好",
+      "reference": "来碗番茄牛肉面咋样",
+      "baseline": {
+        "first": "你最近不是在减脂吗",
+        "matches": 0,
+        "abstained": 0
+      },
+      "current": {
+        "first": "还是去吃上次那家吧",
+        "matches": 3,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "下班去哪逛",
+      "reference": "去附近的夜市逛逛呗",
+      "baseline": {
+        "first": "去附近的夜市逛逛呗",
+        "matches": 2,
+        "abstained": 0
+      },
+      "current": {
+        "first": "去商场买两件衣服吧",
+        "matches": 0,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "帮我推荐本书",
+      "reference": "你平时喜欢看哪类呀",
+      "baseline": {
+        "first": "《活着》你应该看过吧",
+        "matches": 2,
+        "abstained": 0
+      },
+      "current": {
+        "first": "《活着》你应该看过吧",
+        "matches": 2,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "周末看什么电影",
+      "reference": "看《寻梦环游记》咋样",
+      "baseline": {
+        "first": "你不是喜欢悬疑片吗",
+        "matches": 0,
+        "abstained": 0
+      },
+      "current": {
+        "first": "看《寻梦环游记》咋样",
+        "matches": 6,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "今天考试没过",
+      "reference": "挺难受的吧，抱抱你",
+      "baseline": {
+        "first": "这次题目是不是很难",
+        "matches": 0,
+        "abstained": 0
+      },
+      "current": {
+        "first": "挺难受的吧，抱抱你",
+        "matches": 6,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "又失眠了",
+      "reference": "还醒着呀，要不要聊聊",
+      "baseline": {
+        "first": "是不是又喝咖啡了呀",
+        "matches": 0,
+        "abstained": 0
+      },
+      "current": {
+        "first": "还醒着呀，要不要聊聊",
+        "matches": 2,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "最近有点焦虑",
+      "reference": "最近在烦啥，想聊聊吗",
+      "baseline": {
+        "first": "是不是工作压力太大",
+        "matches": 3,
+        "abstained": 0
+      },
+      "current": {
+        "first": "最近在烦啥，想聊聊吗",
+        "matches": 6,
+        "abstained": 0
+      }
+    },
+    {
+      "message": "好委屈",
+      "reference": "抱抱你，想说说吗",
+      "baseline": {
+        "first": "抱抱你，想说说吗",
+        "matches": 6,
+        "abstained": 0
+      },
+      "current": {
+        "first": "抱抱你，想说说吗",
+        "matches": 6,
+        "abstained": 0
+      }
+    }
+  ]
+}

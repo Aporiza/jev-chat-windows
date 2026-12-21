@@ -6,11 +6,23 @@ Jev Chat 提供独立的回复评测网站、Windows 与 Android 客户端。Jev
 - 按关系、意图和场景隔离风格偏好，可从主动选择和本人认可的改写学习，可撤销和重置。
 - 按需确认意图，生成不同沟通策略的候选。合成场景可开启随机盲评，对比同一批草稿的两种排序。
 
+## 更新记录与汇报资料
+
+| 想了解什么 | 直接查看 |
+| --- | --- |
+| 每次修了什么、新增了什么 | [main 逐次更新记录](CHANGELOG.md)按问题、改动与验证入口列出微信适配以来的 25 次提交。[更早的 71 次提交](docs/HISTORY.md)用于区分已有基础和本项目工作。 |
+| 怎样准备答辩 PPT 和报告 | [8 页汇报提纲与实验数据指南](docs/REPORT_GUIDE.md)含研究问题、三项设计、正反案例、结果段落和复核命令。 |
+| 需要直接插入幻灯片的图表 | [四组实验图](docs/experiments/briefing/main-effects.png) · [群聊分组图](docs/experiments/briefing/group-results.png) · [可编辑的对比数据 CSV](docs/experiments/briefing/comparisons.csv) |
+
+最近的功能更新包括群聊中追踪尚未回复的单独提及，以及[连续消息短期记忆](docs/NATIVE_REPLY.md)。同一会话在生成中收到后续消息时，系统暂存新内容并合并更新建议，防止迟到结果覆盖新消息。
+
 ## 微信群聊助手
 
 [使用方法与合成评测](docs/GROUP_REPLY.md)涵盖单独 @、多人追问、群通知和指定成员。Windows 在群聊中点「开启群聊助手」，Android 在日常 C 模式打开「编辑 / 群聊助手」。两个客户端都由本人确认后发送。运行 `python3 -m tools.group_checks` 可离线复核 600 个群聊样本及 240 组模型评审。
 
 ## 四组自动对照实验
+
+本实验使用合成对话和模拟偏好，未测量真人满意度。研究模式的人工、普通 AI、解释与纠正三条件另见[真人研究协议](docs/RESEARCH_PROTOCOL.md)。
 
 [实验设计与操作](docs/SCALE_STUDY.md)覆盖 2,000 条虚构对话、四组方案和三次重复。[本轮结果](docs/SCALE_RESULTS.md)列出命中数、差值和使用限制。运行 `python3 -m tools.scale_run status` 查看进度，`python3 -m tools.scale_run report` 在数据齐备时生成可离线筛选、逐轮查看的报告。两项操作均不调用付费接口。
 
@@ -22,13 +34,15 @@ Jev Chat 提供独立的回复评测网站、Windows 与 Android 客户端。Jev
 
 [Windows 和 Android 使用说明](docs/NATIVE_REPLY.md)介绍识别后的意图选择、时间核对与偏好反馈。运行 `python3 -m tools.reply_checks` 可以查看合成反例检验结果。运行 `python3 -m tools.dialogue_checks --split holdout` 可复跑[短对话排序对照](docs/DIALOGUE_EVAL.md)。
 
-## 原生 Android 独立工程（新增）
+## 原生 Android 独立工程
 
-Android 工程和安装步骤见 [android/README.md](android/README.md)。独立原生 APK，支持悬浮窗、用户授权后的自动截图、本地中文 OCR 和候选复制。Android 8.0 及以上可安装。`bf86b45` 已通过实际 APK 构建、43 项单元测试、lint 和 9 项 Android 14 模拟器测试；[构建与下载记录](https://github.com/Aporiza/jev-chat-windows/actions/runs/47499589136)。具体手机及微信单应用共享仍需真机验证，范围见 [验收记录](docs/ANDROID_VALIDATION_2026-12-05.md)。以下 Windows 实现保留。
+Android 工程和安装步骤见 [android/README.md](android/README.md)。独立原生 APK，支持悬浮窗、用户授权后的自动截图、本地中文 OCR 和候选复制。Android 8.0 及以上可安装。`84ea108` 的 [Android 构建与设备测试](https://github.com/Aporiza/jev-chat-windows/actions/runs/50787416900)通过 52 项 Java 单元测试和 24 项 Android 14 模拟器测试，lint 有 14 条警告。首版结果见[历史验收记录](docs/ANDROID_VALIDATION_2026-12-05.md)。具体手机和微信单应用共享仍需真机验证。
+
+## Windows 客户端
 
 Windows 微信聊天回复辅助工具。程序截取当前微信窗口，在本地识别聊天文字，调用配置的模型生成回复建议，并将选中的文字填入微信输入框。发送操作始终由用户完成。
 
-## 功能
+### 功能
 
 - 识别 Windows 微信主窗口（`Weixin.exe` / `WeChat.exe`），使用 Windows Graphics Capture 截图、RapidOCR 离线识别中英文消息。
 - 根据气泡颜色区分自己与对方的消息，识别群聊发言人，并按会话在内存中保留本次运行的聊天上下文和建议。
