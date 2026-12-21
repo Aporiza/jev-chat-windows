@@ -208,6 +208,82 @@ class ApplicationTests(unittest.TestCase):
             app.native_action(r, "accept")
             t.assert_called_once()
 
+    def test_group_disabled_keeps_literal_me_mention_local(self):
+        app = self.app
+        self.frame("讨论", "baseline")
+        self.frame("讨论", "append", [("her", "林", "@我 几点到？")])
+        cfg = types.SimpleNamespace(
+            condition="normal",
+            judge_backend="llm",
+            context=12,
+            reply_target=False,
+            llm_key="synthetic",
+        )
+        with (
+            patch.object(app.settings, "analysis_settings", return_value=cfg),
+            patch.object(app.threading, "Thread") as thread,
+        ):
+            app.state["wanted"] = ("讨论", 0)
+            app.start_pending()
+            focus = thread.call_args.kwargs["kwargs"]["focus"]
+            self.assertIsNone(focus.target)
+            self.assertFalse(focus.rows)
+
+    def test_group_focus_survives_unrelated_message_without_new_call(self):
+        app = self.app
+        self.frame("讨论", "baseline", visible=[("her", "赵", "@春晓 旧提问")])
+        app.ov.current_chat.return_value = "讨论"
+        app.on_group_alias("讨论", "春晓")
+        self.frame("讨论", "append", [("her", "林", "@春晓 几点到？"), ("her", "夏", "其他话题")])
+        cfg = types.SimpleNamespace(
+            condition="normal",
+            judge_backend="llm",
+            context=12,
+            reply_target=True,
+            llm_key="synthetic",
+        )
+        with (
+            patch.object(app.settings, "analysis_settings", return_value=cfg),
+            patch.object(app.threading, "Thread") as thread,
+        ):
+            app.state["wanted"] = ("讨论", 0)
+            app.start_pending()
+            args = thread.call_args.kwargs
+            self.assertEqual(args["args"][-1], "林")
+            focused = args["kwargs"]["focus"]
+            self.assertEqual(focused.rows, (("her", "几点到？", "林"),))
+            old = app.state["version"]
+            r = {
+                "candidates": ["我看看车次"],
+                "reply_to": "林",
+                "native": {},
+                "status": "complete",
+                "group_key": args["kwargs"]["group_key"],
+            }
+            app.results.put(("ok", r, old))
+            app.tick()
+            self.frame("讨论", "append", [("her", "夏", "无关闲聊")])
+            app.state["wanted"] = ("讨论", 0)
+            app.start_pending()
+            self.assertFalse(app.is_current(old))
+            self.assertEqual(thread.call_count, 1)
+            self.assertTrue(app.can_fill(app.chat_of("讨论")["result"]))
+            app.on_target_change("讨论", "夏")
+            self.assertFalse(app.can_fill(r))
+            app.on_target_change("讨论", None)
+            self.assertIsNone(app.chat_of("讨论")["target"])
+
+    def test_group_manual_selection_resets_on_new_baseline(self):
+        app = self.app
+        self.frame("讨论", "baseline", visible=[("her", "林", "旧消息")])
+        app.on_target_change("讨论", "林")
+        app.chat_of("讨论")["nickname"] = "春晓"
+        app.chat_of("讨论")["profiles"]["林"] = "sample"
+        self.frame("讨论", "baseline", visible=[("her", "林", "新话题")])
+        self.assertFalse(app.chat_of("讨论")["nickname"])
+        self.assertNotIn("林", app.chat_of("讨论")["profiles"])
+        self.assertIsNone(app.chat_of("讨论")["target"])
+
     def test_own_reply_prevents_filling_cached_reply(self):
         result = self.generate()
         self.frame("A", "append", [("me", None, "已回复")])
@@ -330,6 +406,11 @@ class TargetOverlayTests(unittest.TestCase):
         overlay = object.__new__(overlay_module.Overlay)
         overlay._shown = "群聊"
         overlay.targets = {}
+        overlay.groupNames = {}
+        overlay._aliasTitle = None
+        overlay.groupEnable = Mock()
+        overlay.aliasEdit = Mock()
+        overlay.aliasRow = Mock()
         overlay.targetRow = Mock()
         overlay.set_status = Mock()
         overlay.on_target_change = Mock()
@@ -365,6 +446,9 @@ class TargetOverlayTests(unittest.TestCase):
             overlay.targetBox.setCurrentIndex(overlay.targetBox.items.index("Alice"))
         overlay.on_target_change.assert_called_once_with("群聊", "Alice")
         self.assertEqual(overlay.targetBox.itemText(overlay.targetBox.index), "Alice")
+        overlay.set_targets("群聊",["Alice","Bob"],"Alice")
+        overlay.targetBox.setCurrentIndex(0)
+        overlay.on_target_change.assert_called_with("群聊",None)
 
 
 class WorkerTests(unittest.TestCase):

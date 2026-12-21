@@ -14,9 +14,11 @@ final class NativeAdvisor {
     }
 
     static final class Plan {
-        final String status, intent, prompt, note;
+        final String status, intent, prompt, note, chat, target;
         final int reserve, deadline;
         Plan(Map<?,?> map, String intent, int reserve) {
+            chat = (String) map.get("chat");
+            target = map.get("target") == null ? "" : (String) map.get("target");
             status = (String) map.get("status");
             prompt = (String) map.get("prompt");
             note = (String) map.get("note");
@@ -27,7 +29,11 @@ final class NativeAdvisor {
     }
 
     static Plan plan(Context context, String input, String intent, int reserve) {
-        String json = module(context).callAttr("mobile_plan", input, intent, reserve).toString();
+        return plan(context, input, intent, reserve, "", "");
+    }
+
+    static Plan plan(Context context, String input, String intent, int reserve, String nickname, String target) {
+        String json = module(context).callAttr("mobile_plan", input, intent, reserve, nickname, target).toString();
         return new Plan((Map<?,?>) StrictJson.parse(json), intent, reserve);
     }
 
@@ -35,7 +41,7 @@ final class NativeAdvisor {
         // Reject duplicate keys, invalid JSON and excessive nesting before crossing the bridge.
         StrictJson.parse(raw);
         String json = module(context).callAttr("mobile_finish", input, plan.intent,
-                plan.reserve, raw, memory).toString();
+                plan.reserve, raw, memory, plan.target).toString();
         return Reply.ranked(json, input);
     }
 

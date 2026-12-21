@@ -1,0 +1,60 @@
+{
+  "model": "gpt-6.3-astra",
+  "source": "API response usage, no account or billing data",
+  "stages": {
+    "code_review": {
+      "input_tokens": 15092,
+      "output_tokens": 5769,
+      "total_tokens": 20861,
+      "requests": 3
+    },
+    "cases": {
+      "input_tokens": 10288,
+      "output_tokens": 37779,
+      "total_tokens": 48067,
+      "requests": 30
+    },
+    "before": {
+      "input_tokens": 84673,
+      "output_tokens": 20711,
+      "total_tokens": 105384,
+      "requests": 240
+    },
+    "after": {
+      "input_tokens": 99698,
+      "output_tokens": 20862,
+      "total_tokens": 120560,
+      "requests": 240
+    },
+    "judge": {
+      "input_tokens": 55182,
+      "output_tokens": 7675,
+      "total_tokens": 62857,
+      "requests": 240
+    },
+    "final": {
+      "input_tokens": 112898,
+      "output_tokens": 18337,
+      "total_tokens": 131235,
+      "requests": 240
+    },
+    "paired": {
+      "input_tokens": 55118,
+      "output_tokens": 7592,
+      "total_tokens": 62710,
+      "requests": 240
+    },
+    "reverse": {
+      "input_tokens": 55118,
+      "output_tokens": 7501,
+      "total_tokens": 62619,
+      "requests": 240
+    }
+  },
+  "total": {
+    "input_tokens": 488067,
+    "output_tokens": 126226,
+    "total_tokens": 614293,
+    "requests": 1473
+  }
+}

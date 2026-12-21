@@ -210,7 +210,7 @@ class Overlay:
     def __init__(self, on_fill, on_toggle_capture=None, on_target_change=None, result_of=None,
                  on_toggle_debug=None, can_fill=None, on_settings_saved=None,
                  on_research_action=None, on_research_event=None,
-                 native_action=None, native_current=None):
+                 native_action=None, native_current=None, on_group_alias=None):
         """result_of(会话名) → 那个会话上次的结果或 None；切着看别的会话时用它把旧结果放回来。
         on_target_change(会话名, 人名) → 用户在群里挑了回复对象。
         on_toggle_debug(开不开) → 开关调试视图那个独立窗口。"""
@@ -222,6 +222,9 @@ class Overlay:
         self.on_fill = on_fill
         self.on_toggle_capture = on_toggle_capture
         self.on_target_change = on_target_change
+        self.on_group_alias = on_group_alias
+        self.groupNames = {}
+        self._aliasTitle = None
         self.on_toggle_debug = on_toggle_debug
         self.result_of = result_of
         self.can_fill = can_fill or (lambda result: True)
@@ -387,7 +390,26 @@ class Overlay:
         self.chatFollow.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         chat_row.addWidget(self.chatFollow)
         body.addLayout(chat_row)
-        self.targetRow = QWidget()  # 只有开了「群聊指定回复对象」且这个会话是群聊才露出来
+        self.groupEnable = PushButton("开启群聊助手 · 识别 @ 我或指定成员")
+        self.groupEnable.clicked.connect(self._enable_group)
+        self.groupEnable.hide()
+        body.addWidget(self.groupEnable)
+        self.aliasRow = QWidget()
+        alias = QHBoxLayout(self.aliasRow)
+        alias.setContentsMargins(0, 0, 0, 0)
+        alias.addWidget(_tlabel("我的群昵称", 12, _MUTED))
+        self.aliasEdit = LineEdit()
+        self.aliasEdit.setMaxLength(18)
+        self.aliasEdit.setPlaceholderText("本群内的名字，仅本次有效")
+        self.aliasEdit.setAccessibleName("我的群昵称")
+        alias.addWidget(self.aliasEdit, 1)
+        self.aliasApply = PushButton("应用")
+        self.aliasApply.clicked.connect(self._apply_group_alias)
+        self.aliasEdit.returnPressed.connect(self._apply_group_alias)
+        alias.addWidget(self.aliasApply)
+        self.aliasRow.hide()
+        body.addWidget(self.aliasRow)
+        self.targetRow = QWidget()
         target_row = QHBoxLayout(self.targetRow)
         target_row.setContentsMargins(0, 0, 0, 0)
         target_row.setSpacing(8)
@@ -396,7 +418,7 @@ class Overlay:
         target_row.addWidget(target_prefix)
         self.targetBox = _FitCombo()
         bind(self.targetBox, "回复对象", "setAccessibleName")
-        bind(self.targetBox, "三条候选都按这个人来写；不选就跟着最近说话的那位", "setToolTip")
+        bind(self.targetBox, "智能模式优先回应单独提到你的成员。选人后只处理该成员的消息。", "setToolTip")
         self.targetBox.currentIndexChanged.connect(self._on_target_selected)
         target_row.addWidget(self.targetBox, 1)
         self.atCheck = bind(CheckBox(""), "填入时带 @")
@@ -688,6 +710,9 @@ class Overlay:
         self.saveButton.setEnabled(not active)
         self.draft.fetchButton.setEnabled(not active)
         self.targetBox.setEnabled(not active)
+        self.aliasRow.setEnabled(not active)
+        self.groupEnable.setEnabled(not active)
+        self.atCheck.setEnabled(not active)
         self._sync_model_fields()
         self.researchStatus.setText(
             f"研究 {session.condition} · 顺序 {session.order} · 匿名 {session.participant[:8]} · "
@@ -763,7 +788,7 @@ class Overlay:
         target_row.addWidget(self.targetSwitch)
         box.addLayout(target_row)
         box.addWidget(self._hint(
-            "开了以后群聊里可以选回复给谁，候选会针对 TA 写，填入时可带 @。关了就正常回复。"
+            "开启后可设置本群昵称、选择回复对象。只显示建议，不自动发送。"
         ))
         update_row = QHBoxLayout()
         update_row.addWidget(_tlabel("启动时检查更新", 13), 1)
@@ -1400,9 +1425,29 @@ class Overlay:
         self._render_targets()
         self.show_cached(self.result_of(title) if self.result_of else None)
 
-    def set_targets(self, chat, senders, current):
+    def _enable_group(self):
+        if self._research_active:
+            return
+        try:
+            settings.save(reply_target_on=True)
+        except (ValueError, OSError):
+            self.set_status("未能保存群聊设置。", "warning")
+            return
+        self._render_targets()
+        if self.on_settings_saved:
+            self.on_settings_saved()
+
+    def _apply_group_alias(self):
+        if self._shown != self._chat or self._research_active:
+            self.set_status("请先回到当前群聊。", "warning")
+            return
+        if self.on_group_alias:
+            self.on_group_alias(self._shown, self.aliasEdit.text())
+
+    def set_targets(self, chat, senders, current, nickname=""):
         """某个会话的发言人名单（最近的在前）和当前回复对象；正看着它才重画。"""
         self.targets[chat] = (list(senders), current)
+        self.groupNames[chat] = nickname
         if chat == self._shown:
             self._render_targets()
 
@@ -1412,36 +1457,35 @@ class Overlay:
         senders, current = self.targets.get(self._shown, ([], None))
         visible = bool(senders) and settings.reply_target()
         self.targetRow.setVisible(visible)
+        self.groupEnable.setVisible(bool(senders) and not visible)
+        self.aliasRow.setVisible(visible)
+        alias = self.groupNames.get(self._shown, "")
+        if self._aliasTitle != (self._shown, alias):
+            self._aliasTitle = (self._shown, alias)
+            self.aliasEdit.setText(alias)
         if not visible:
             return
         self.targetBox.blockSignals(True)
         self.targetBox.clear()
-        if current in senders:
-            self.targetBox.addItems(senders)
-            self.targetBox.setCurrentIndex(senders.index(current))
-        else:
-            self.targetBox.addItems([T("未指定回复对象"), *senders])
-            self.targetBox.setCurrentIndex(0)
+        self.targetBox.addItems([T("智能识别 · 单独 @ 我"), *senders])
+        self.targetBox.setCurrentIndex(senders.index(current) + 1 if current in senders else 0)
         self.targetBox.blockSignals(False)
 
     def _on_target_selected(self, index):
-        """用户挑了回复对象。浏览别的会话时改的就是那个会话的对象——记录、候选也都按会话走，口径一致。"""
         senders, current = self.targets.get(self._shown, ([], None))
-        has_target = current in senders
-        sender_index = index if has_target else index - 1
-        if not 0 <= sender_index < len(senders):
+        if not 0 <= index <= len(senders):
             return
-        name = senders[sender_index]
+        name = senders[index-1] if index else None
+        if name == current:
+            return
         self.targets[self._shown] = (senders, name)
-        if not has_target:
-            self._render_targets()
-        self.set_status(lambda: T("按「{name}」重新生成…").format(name=name), "busy")
+        self.set_status("正在核对群聊对象…" if name else "已恢复智能识别。", "busy")
         if self.on_target_change:
             self.on_target_change(self._shown, name)
 
     def at_prefix_enabled(self):
         """填入时要不要带「@名字 」前缀（只记在界面上，不落盘）。"""
-        return self.atCheck.isChecked()
+        return self.targetRow.isVisible() and self.atCheck.isChecked()
 
     def _follow_text(self):
         bind(self.chatFollow, ("跟随" if self._shown == self._chat else "浏览中") if self._chat else "")

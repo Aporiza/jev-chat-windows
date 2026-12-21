@@ -18,6 +18,7 @@ final class ReplyControls {
         box.removeAllViews();
         if (displayed != null) {
             LinearLayout decision = Ui.card(box, "先确认意图 · 仅本轮有效", true);
+            if (!displayed.target.isEmpty()) Ui.text(decision, "回复给 " + displayed.target);
             Spinner reserve = new Spinner(box.getContext());
             if (displayed.deadline >= 0) {
                 List<String> labels = new ArrayList<>();

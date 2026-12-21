@@ -17,6 +17,7 @@ from app.overlay import Overlay
 from app.version import VERSION
 from core.engine import ObsoleteAnalysis, analyze
 from core.desktop_reply import assist
+from core import group_reply
 from core.native_reply import prefer
 from core.research import ResearchSession
 from core.study import load_task_set
@@ -47,7 +48,7 @@ study_tasks = None
 
 def chat_of(title):
     return chats.setdefault(title, {"history": deque(maxlen=60), "result": None, "rev": 0,
-                                    "target_rev": 0, "target": None, "profiles": {}, "senders": [], "eligible": False})
+                                    "target_rev": 0, "target": None, "profiles": {}, "nickname": "", "fresh": 0, "senders": [], "eligible": False})
 
 
 def target_of(title):
@@ -174,19 +175,25 @@ def on_toggle_capture(on):
         spawn_worker()
 
 
-def analyze_bg(messages, version, config, target, *, intent="", reserve=None, memory="{}"):
+def analyze_bg(messages, version, config, target, *, intent="", reserve=None, memory="{}",
+               focus=None, group_key=None):
     try:
-        if getattr(config, "condition", "normal") == "normal" and config.judge_backend == "llm":
-            result = assist(messages, config, target, intent, reserve, memory, lambda: is_current(version))
+        if (focus and not focus.target) or (getattr(config, "condition", "normal") == "normal" and config.judge_backend == "llm"):
+            result = assist(messages, config, target, intent, reserve, memory, lambda: is_current(version), focus=focus)
         else:
             result = analyze(
-                messages, config.relationship, context=config.context, model=config.draft_model or None,
+                focus.rows if focus else messages, config.relationship, context=config.context, model=config.draft_model or None,
                 provider=config.draft_provider, base_url=config.draft_base_url or None,
                 reply_to=target, style=config.style, thinking=config.thinking,
                 jev_provider=config.jev_provider, jev_model=config.jev_model or None,
                 goal=config.goal, jev_key=config.jev_key, llm_key=config.llm_key,
                 judge_backend=config.judge_backend, condition=getattr(config, "condition", "normal"),
                 is_current=lambda: is_current(version))
+        if focus:
+            result["group_key"] = group_key
+            if any("@" in t or "＠" in t for t in result.get("candidates", [])):
+                result.update(candidates=[], best_index=None, best_reply=None, status="wait",
+                              native={"note":"候选中包含未经确认的群成员提及，已暂停建议。"})
         results.put(("ok", result, version))
     except ObsoleteAnalysis:
         results.put(("obsolete", None, version))
@@ -232,6 +239,28 @@ def start_pending(intent='', reserve=None):
         return
     chat = chat_of(version.title)
     target = target_of(version.title) if config.reply_target else None
+    messages = tuple(chat["history"])
+    focus = group_key = None
+    if (not research.active and getattr(config, "judge_backend", None) in ("llm", "jev")
+            and (chat["senders"] or group_reply.scope_needed(messages[-config.context:]))):
+        if config.reply_target:
+            focus = group_reply.route(messages, chat["nickname"], chat["target"],
+                                      config.context, fresh=chat["fresh"])
+        else:
+            focus = group_reply.Focus(note="检测到群聊消息。请开启群聊助手，核对昵称或指定回复对象。")
+        target = focus.target
+        if target:
+            # Only reuse within the same capture, settings, explicit choice and speaker thread.
+            last = max(i for i, m in enumerate(messages) if m[0] == "her" and m[2] == target)
+            group_key = (version.session, version.config, version.target, target,
+                         chat["fresh"] - len(messages) + last, focus.rows, focus.pending)
+            cached = chat["result"]
+            if not intent and cached and cached.get("group_key") == group_key:
+                current = dict(cached, version=version)
+                chat["result"] = current
+                if ov.current_chat() == version.title:
+                    ov.show(current)
+                return
     state["inflight"] = version
     if research.active:
         gid = research.begin_generation()
@@ -239,8 +268,8 @@ def start_pending(intent='', reserve=None):
         ov.clear_outcome_reference()
     ov.set_busy(True)
     threading.Thread(target=analyze_bg,
-                     args=(tuple(chat["history"]), version, config, target),
-                     kwargs=dict(intent=intent, reserve=reserve,
+                     args=(messages, version, config, target),
+                     kwargs=dict(intent=intent, reserve=reserve, focus=focus, group_key=group_key,
                                  memory=chat["profiles"].get(target, "{}")), daemon=True).start()
 
 
@@ -277,12 +306,31 @@ def native_action(result, action, value=None):
         start_pending(action, value if action=="accept" else None)
 
 
+def on_group_alias(title, nickname):
+    if research.active or title != state["chat"] or title != ov.current_chat():
+        return
+    nickname = nickname.strip().lstrip("@＠").strip()
+    if nickname and nickname != "我" and not group_reply.valid_name(nickname):
+        ov.set_status("请使用与群聊中完全相同的昵称，不要输入空格或群体称呼。", "warning")
+        return
+    chat = chat_of(title)
+    if chat["nickname"] != nickname:
+        chat["nickname"] = nickname
+        change_focus(title, None)
+        ov.set_targets(title, chat["senders"], None, nickname)
+
+
 def on_target_change(title, name):
     if research.active:
         return  # 研究会话的回复对象由冻结配置和任务决定，不开放额外操纵。
     chat = chat_of(title)
-    if name not in chat["senders"] or name == chat["target"]:
+    if (name is not None and name not in chat["senders"]) or name == chat["target"]:
         return
+    change_focus(title, name)
+
+
+def change_focus(title, name):
+    chat = chat_of(title)
     chat["target"] = name
     chat["target_rev"] += 1
     version = state["version"]
@@ -429,14 +477,23 @@ def accept_frame(stamp, title, layout, transition, new, visible):
 
     chat = chat_of(title)
     if transition in ("baseline", "uncertain") or title != previous:
+        # A title is not a stable group ID. Never reuse a member binding across a new baseline.
+        if chat["senders"] or chat["nickname"]:
+            chat["nickname"] = ""
+            chat["profiles"].clear()
+            chat["result"] = None
         chat["history"].clear()
         chat["senders"].clear()
+        chat["target"] = None
+        chat["target_rev"] += 1
+        chat["fresh"] = 0
         chat["eligible"] = False
         chat["rev"] += 1
         relevant = visible
     else:
         relevant = new
         if new:
+            chat["fresh"] += len(new)
             chat["rev"] += 1
             chat["eligible"] = new[-1][0] == "her"
     for who, name, text in relevant:
@@ -448,7 +505,11 @@ def accept_frame(stamp, title, layout, transition, new, visible):
             del chat["senders"][60:]
     for who, name, text in new:
         ov.log_message(who, text, name, chat=title)
-    ov.set_targets(title, chat["senders"], target_of(title))
+    ov.set_targets(title, chat["senders"], chat["target"], chat["nickname"])
+    if (new and not chat["eligible"] and chat["senders"] and not research.active
+            and new[-1][0] == "me" and group_reply.addressed(new[-1][2])):
+        chat["eligible"] = bool(group_reply.route(chat["history"], chat["nickname"],
+                                                 fresh=chat["fresh"]).pending)
 
     if transition == "uncertain":
         ov.set_status("消息顺序暂时无法确认，等待可确认的新消息", "warning")
@@ -537,7 +598,7 @@ if __name__ == "__main__":
     child = dbg = None
     ov = Overlay(on_fill=request_fill, can_fill=can_fill,
                  native_action=native_action, native_current=native_current,
-                 on_toggle_capture=on_toggle_capture, on_target_change=on_target_change,
+                 on_toggle_capture=on_toggle_capture, on_target_change=on_target_change, on_group_alias=on_group_alias,
                  on_toggle_debug=set_debug, on_settings_saved=on_settings_saved,
                  on_research_action=on_research_action, on_research_event=research_event,
                  result_of=lambda title: chats.get(title, {}).get("result"))

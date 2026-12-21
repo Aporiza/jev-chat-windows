@@ -37,6 +37,20 @@ public final class NativeAdvisorTest {
         assertEquals("到了叫我吧", r.candidates.get(0));
     }
 
+    @Test public void selectGroupSpeakerBeforeRequest() {
+        String input = "小林：@小禾 车票拿到了吗？\n小雨：我今晚八点到";
+        NativeAdvisor.Plan focus = NativeAdvisor.plan(context, input, "", -1, "小禾", "");
+        assertEquals("小林", focus.target);
+        assertEquals("小林：车票拿到了吗？",focus.chat);
+        String json = "{\"action\":\"reply\",\"uncertain\":false,\"quotes\":[\"车票\"],"
+                + "\"candidates\":[\"@小雨 收到\",\"我去确认一下\"]}";
+        Reply result = NativeAdvisor.finish(context, focus.chat, focus, json, "{}");
+        assertEquals(1,result.candidates.size());
+        assertEquals("我去确认一下",result.candidates.get(0));
+        assertEquals("wait",NativeAdvisor.plan(context,input,"",-1,"小余","").status);
+        assertEquals("wait",NativeAdvisor.plan(context,"小林：@小禾 来吗？\n小雨：@小禾 在吗？","",-1,"小禾","").status);
+    }
+
     @Test public void sharedRankingAndStyle() {
         String input = "采访九点，彩排十点；采访几点？";
         String raw = "{\"action\":\"reply\",\"uncertain\":false,\"quotes\":[\"采访九点\"],"

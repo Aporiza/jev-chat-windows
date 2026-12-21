@@ -3,8 +3,8 @@
 import json
 from time import time
 
-from . import native_reply
-from .draft import _sanitize, _suspects, _her_recent
+from . import group_reply, native_reply
+from .draft import _her_recent, _sanitize, _suspects
 from .engine import _Budget
 from .llm import chat
 from .providers import DRAFT_PROVIDERS
@@ -19,12 +19,25 @@ def _display_status(reply):
 
 
 def assist(
-    messages, config, target=None, intent='', reserve=None, memory='{}', is_current=lambda: True
+    messages,
+    config,
+    target=None,
+    intent='',
+    reserve=None,
+    memory='{}',
+    is_current=lambda: True,
+    *,
+    nickname='',
+    focus=None,
 ):
     budget = _Budget(30, is_current)
     budget.check()
-    text = native_reply.transcript(messages, config.context, target)
-    plan = native_reply.plan(text, intent, reserve)
+    if focus is None and (target or group_reply.scope_needed(messages[-config.context :])):
+        focus = group_reply.route(messages, nickname, target, config.context)
+    if focus:
+        messages, target = focus.rows, focus.target
+    text = native_reply.transcript(messages, config.context, None)
+    plan = native_reply.focused_plan(text, intent, reserve, focus)
     result = dict(
         candidates=[],
         best_index=None,
@@ -72,9 +85,17 @@ def assist(
     if config.llm_key in raw:
         raise ValueError('响应不可展示')
     suspects, recent = _suspects(messages, config.context), _her_recent(messages)
-    native = native_reply.finish(
-        text, intent, reserve, raw, memory, sanitize=lambda t: bool(_sanitize([t], suspects, recent))
+    native = native_reply.focused_finish(
+        text,
+        intent,
+        reserve,
+        raw,
+        memory,
+        target,
+        sanitize=lambda t: bool(_sanitize([t], suspects, recent)),
     )
+    if focus:
+        native['note'] = focus.note + '\n' + native['note'].partition('\n')[2]
     budget.remaining()
     candidates = native['candidates']
     status = _display_status(native)

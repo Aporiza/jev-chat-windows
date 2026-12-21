@@ -63,7 +63,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         Ui.button(root, "切换聊天 / 清空旧上下文", v -> s.switchChat());
         Ui.text(root, "识别内容（两帧稳定后接受；文字变化立即废弃旧候选）");
         transcript = Ui.text(root, ""); transcript.setTextIsSelectable(true);
-        Ui.button(root, "编辑 / 手工文本备用", v -> editDialog());
+        Ui.button(root, "编辑 / 群聊助手", v -> editDialog());
         Ui.button(root, "识别区域与内存预览", v -> regionDialog());
         preview = new CheckBox(this); preview.setText("显示最近裁剪帧预览（敏感，仅内存，不导出）"); root.addView(preview);
         image = new ImageView(this); image.setAdjustViewBounds(true); image.setMaxHeight(Ui.dp(this, 320));
@@ -184,13 +184,20 @@ public final class MainActivity extends Activity implements Session.Listener {
         LinearLayout box = Ui.column(this);
         Ui.text(box, "说话人不确定，请自行核对。录屏期间人工修改只保留到下一次画面变化；主流程仍为自动 OCR。");
         EditText input = Ui.edit(box, "聊天文本（最多12000字）", s.text, 12000); input.setMinLines(4);
-        new AlertDialog.Builder(this).setTitle("纠正 / 手工输入备用").setView(box).setNegativeButton("取消", null)
+        Ui.text(box, "群聊助手 · 日常 C 模式。每行写成「小林：内容」，自己发的用「我：内容」。多人提到你时，填一位回复对象。切换聊天前先清空旧上下文。");
+        EditText alias = Ui.edit(box, "我的群昵称（可选，不含 @）", s.groupAlias, 16);
+        EditText target = Ui.edit(box, "回复对象（留空智能识别）", s.groupTarget, 16);
+        alias.setSingleLine(true);
+        target.setSingleLine(true);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        new AlertDialog.Builder(this).setTitle("纠正消息 / 群聊助手").setView(scroll).setNegativeButton("取消", null)
                 .setPositiveButton("使用此文本", (d, w) -> {
                     if (revision != s.contextRevision()) {
                         s.status("聊天内容已失效，请重新打开编辑窗口。");
                         return;
                     }
-                    s.edit(input.getText().toString());
+                    s.edit(input.getText().toString(), alias.getText().toString(), target.getText().toString());
                 }).show();
     }
     private void preferenceDialog() {

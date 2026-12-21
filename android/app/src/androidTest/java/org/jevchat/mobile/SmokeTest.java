@@ -410,10 +410,30 @@ public class SmokeTest {
             } finally { s.capturing = false; s.stop(); }
         });
     }
+    @Test public void groupEditorClearsMemberWhenSwitchingChats() {
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            main(() -> session().edit("小林：@小禾 车票拿到了吗？"));
+            onView(withText("编辑 / 群聊助手")).perform(scrollTo(), click());
+            onView(withContentDescription("我的群昵称（可选，不含 @）")).inRoot(isDialog())
+                    .perform(scrollTo(), replaceText("小禾"), closeSoftKeyboard());
+            onView(withContentDescription("回复对象（留空智能识别）")).inRoot(isDialog())
+                    .perform(scrollTo(), replaceText("小林"), closeSoftKeyboard());
+            onView(withText("使用此文本")).inRoot(isDialog()).perform(click());
+            main(() -> {
+                Session s = session();
+                assertEquals("小禾", s.groupAlias);
+                assertEquals("小林", s.groupTarget);
+                s.switchChat();
+                assertEquals("", s.groupAlias);
+                assertEquals("", s.groupTarget);
+                assertEquals("", s.text);
+            });
+        }
+    }
     @Test public void staleEditDialogCannotRestoreTextAfterStop() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             main(() -> session().edit("Synthetic 已过期"));
-            onView(withText("编辑 / 手工文本备用")).perform(scrollTo(), click());
+            onView(withText("编辑 / 群聊助手")).perform(scrollTo(), click());
             onView(withText("使用此文本")).inRoot(isDialog()).check(matches(withText("使用此文本")));
             main(() -> session().stop());
             onView(withText("使用此文本")).inRoot(isDialog()).perform(click());
@@ -422,7 +442,7 @@ public class SmokeTest {
                 assertNull(session().reply);
                 assertFalse(session().gate.busy());
             });
-            onView(withText("编辑 / 手工文本备用")).perform(scrollTo(), click());
+            onView(withText("编辑 / 群聊助手")).perform(scrollTo(), click());
             onView(withContentDescription("聊天文本（最多12000字）")).inRoot(isDialog())
                     .perform(replaceText("synthetic-new"), closeSoftKeyboard());
             onView(withText("使用此文本")).inRoot(isDialog()).perform(click());
@@ -451,7 +471,7 @@ public class SmokeTest {
             diagnostics("system-permission-canceled-callback-verified");
         }
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
-            scenario.onActivity(activity -> assertNotNull(find(activity.getWindow().getDecorView(), "编辑 / 手工文本备用")));
+            scenario.onActivity(activity -> assertNotNull(find(activity.getWindow().getDecorView(), "编辑 / 群聊助手")));
         }
     }
     @Test public void realSystemProjectionPermissionStaticFramesRotationAndStop() throws Exception {

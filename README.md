@@ -6,6 +6,10 @@ Jev Chat 提供独立的回复评测网站、Windows 与 Android 客户端。Jev
 - 按关系、意图和场景隔离风格偏好，可从主动选择和本人认可的改写学习，可撤销和重置。
 - 按需确认意图，生成不同沟通策略的候选。合成场景可开启随机盲评，对比同一批草稿的两种排序。
 
+## 微信群聊助手
+
+[使用方法与合成评测](docs/GROUP_REPLY.md)涵盖单独 @、多人追问、群通知和指定成员。Windows 在群聊中点「开启群聊助手」，Android 在日常 C 模式打开「编辑 / 群聊助手」。两个客户端都由本人确认后发送。运行 `python3 -m tools.group_checks` 可离线复核 600 个群聊样本及 240 组模型评审。
+
 ## 四组自动对照实验
 
 [实验设计与操作](docs/SCALE_STUDY.md)覆盖 2,000 条虚构对话、四组方案和三次重复。[本轮结果](docs/SCALE_RESULTS.md)列出命中数、差值和使用限制。运行 `python3 -m tools.scale_run status` 查看进度，`python3 -m tools.scale_run report` 在数据齐备时生成可离线筛选、逐轮查看的报告。两项操作均不调用付费接口。

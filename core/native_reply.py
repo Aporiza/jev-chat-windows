@@ -3,8 +3,15 @@
 import json
 import re
 
-from .cooperative import prepare, normalize_drafts, evaluate_choices, Problem, STRATEGIES
-from .recommend import _features, _turns, inspect_context, learn, dialogue_cue
+from . import group_reply
+from .cooperative import (
+    STRATEGIES,
+    Problem,
+    evaluate_choices,
+    normalize_drafts,
+    prepare,
+)
+from .recommend import _features, _turns, dialogue_cue, inspect_context, learn
 from .reply_evidence import analyze
 
 ME = ('我', '本人', 'me')
@@ -197,11 +204,45 @@ def prefer(memory, scope, text, strategy):
     return json.dumps(profiles, ensure_ascii=False, allow_nan=False)
 
 
-def mobile_plan(message, intent, reserve):
-    return json.dumps(plan(message, intent, None if reserve < 0 else reserve), ensure_ascii=False)
+def focused_plan(message, intent, reserve, focus):
+    if focus and not focus.target:
+        return dict(status='wait', note=focus.note)
+    data = plan(message, intent, reserve)
+    if focus:
+        data['target'] = focus.target
+        data['note'] = focus.note + '\n' + data.get('note', '')
+        if 'prompt' in data:
+            data['prompt'] += group_reply.GROUP_PROMPT
+    return data
 
 
-def mobile_finish(message, intent, reserve, raw, memory):
+def focused_finish(message, intent, reserve, raw, memory, target=None, sanitize=None):
+    # Destination mentions are inserted locally after the user approves a candidate.
+    def allowed(text):
+        if target and re.search(r'[@＠]', text):
+            return False
+        return sanitize(text) if sanitize else True
+
+    result = finish(message, intent, reserve, raw, memory, allowed)
+    if target:
+        result['note'] = '回复给 ' + target + '\n' + result['note']
+    return result
+
+
+def mobile_plan(message, intent, reserve, nickname='', selected=''):
+    if len(message) > 12000 or KEY.search(message):
+        raise ValueError('请检查聊天内容')
+    focus = group_reply.labelled(message, nickname, selected)
+    if focus:
+        message = transcript(focus.rows, 30, None)
+    data = focused_plan(message, intent, None if reserve < 0 else reserve, focus)
+    if focus and focus.target:
+        data['chat'] = message
+    return json.dumps(data, ensure_ascii=False)
+
+
+def mobile_finish(message, intent, reserve, raw, memory, target=''):
     return json.dumps(
-        finish(message, intent, None if reserve < 0 else reserve, raw, memory), ensure_ascii=False
+        focused_finish(message, intent, None if reserve < 0 else reserve, raw, memory, target),
+        ensure_ascii=False,
     )

@@ -34,6 +34,9 @@ public final class Session {
     private boolean planning;
     NativeAdvisor.Plan decision;
     private String styleMemory = "{}";
+    private final java.util.Map<String,String> groupMemory = new java.util.HashMap<>();
+    private String currentSpeaker = "";
+    String groupAlias = "", groupTarget = "";
     boolean voted;
     public long generation;
     public Bitmap preview;
@@ -71,6 +74,8 @@ public final class Session {
     private void resetConversation() {
         automatic = false;
         styleMemory = "{}";
+        groupAlias = ""; groupTarget = ""; currentSpeaker = "";
+        groupMemory.clear();
         resetPreferences();
     }
 
@@ -133,6 +138,14 @@ public final class Session {
         if (accepted != null && !manualOverride && automatic && !text.isEmpty() && !autoAttempt.equals(text)) generate(true);
     }
     public void edit(String value) {
+        edit(value, "", "");
+    }
+    void edit(String value, String nickname, String target) {
+        String alias = nickname.trim();
+        if (!alias.equals(groupAlias) || !value.trim().equals(text)) groupMemory.clear();
+        currentSpeaker = "";
+        groupAlias = alias;
+        groupTarget = target.trim();
         invalidate(); contextRevision++; manualOverride = true;
         text = value.trim(); autoAttempt = text;
         // Even a transient OCR change must not re-enable transmission after clearing.
@@ -159,26 +172,33 @@ public final class Session {
         if (reply == null || reply != displayed || voted || research.active || revalidating
                 || reply.scope.isEmpty() || index < 0 || index >= reply.candidates.size()) return;
         try {
-            styleMemory = NativeAdvisor.prefer(context, styleMemory, displayed, index);
+            String updated = NativeAdvisor.prefer(context, memoryFor(currentSpeaker), displayed, index);
+            if (currentSpeaker.isEmpty()) styleMemory = updated;
+            else groupMemory.put(currentSpeaker, updated);
             voted = true;
             status("已记住本次使用的表达偏好，切换聊天请清空。");
         } catch (RuntimeException e) { status("未能更新偏好，原有设置保留"); }
     }
 
+    private String memoryFor(String sender) {
+        return sender.isEmpty() ? styleMemory : groupMemory.getOrDefault(sender, "{}");
+    }
+
     void forgetStyle() {
-        styleMemory = "{}";
+        if (currentSpeaker.isEmpty()) styleMemory = "{}";
+        else groupMemory.remove(currentSpeaker);
         invalidate();
         status("已清除本次偏好和旧候选");
     }
 
     private void prepare(boolean auto, String intent, int reserve) {
         final long ticket = ++planRevision;
-        final String snapshot = text;
+        final String snapshot = text, nickname = groupAlias, selected = groupTarget;
         decision = null; reply = null; planning = true;
         status("正在本机核对意图与时间…");
         planningWorker.execute(() -> {
             try {
-                NativeAdvisor.Plan plan = NativeAdvisor.plan(context, snapshot, intent, reserve);
+                NativeAdvisor.Plan plan = NativeAdvisor.plan(context, snapshot, intent, reserve, nickname, selected);
                 main.post(() -> {
                     if (ticket != planRevision) return;
                     planning = false;
@@ -210,6 +230,9 @@ public final class Session {
         }
         if (text.trim().isEmpty()) { status("请等待稳定文字或先输入文本"); return; }
         if (paused && capturing) { status("采样已暂停，请恢复或停止录屏后使用手工模式"); return; }
+        if ((!groupAlias.isEmpty() || !groupTarget.isEmpty()) && (research.active || !research.condition.equals("C"))) {
+            status("请切换到日常 C 模式再使用群聊助手。"); return;
+        }
         autoAttempt = text; // explicit generation also consumes automatic dedup; failures never loop
         if (planning || client.busy() || gate.busy()) { status("上一请求仍在执行或取消中，请稍后手动重试"); return; }
         // Missing credentials are a synchronous UI state, even before the local runtime starts.
@@ -235,7 +258,10 @@ public final class Session {
             }
         };
         main.postDelayed(timeout, 30000);
-        boolean started = client.request(context, settings, text, goal, tone, plan, styleMemory, main, (result, error) -> {
+        currentSpeaker = plan == null ? "" : plan.target;
+        String scoped = plan == null || plan.chat == null ? text : plan.chat;
+        boolean started = client.request(context, settings, scoped, goal, tone, plan,
+                memoryFor(currentSpeaker), main, (result, error) -> {
             if (generation != id || !gate.busy()) return;
             main.removeCallbacks(timeout);
             long receivedAt = now();

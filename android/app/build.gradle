@@ -8,7 +8,7 @@ def policyDir = layout.buildDirectory.dir('generated/reply-policy')
 def stagePolicy = tasks.register('stageReplyPolicy', Sync) {
     from(rootProject.file('..')) {
         include 'core/__init__.py', 'core/dialogue.py', 'core/recommend.py',
-                'core/reply_evidence.py', 'core/cooperative.py', 'core/native_reply.py'
+                'core/reply_evidence.py', 'core/cooperative.py', 'core/native_reply.py', 'core/group_reply.py'
     }
     into(policyDir)
 }
@@ -27,8 +27,8 @@ android {
         applicationId 'org.jevchat.mobile'
         minSdk 26
         targetSdk 35
-        versionCode 2
-        versionName '0.2-cooperative'
+        versionCode 3
+        versionName '0.3-group'
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86' }
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
