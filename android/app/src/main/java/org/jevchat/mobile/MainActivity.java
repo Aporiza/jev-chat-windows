@@ -79,7 +79,7 @@ public final class MainActivity extends Activity implements Session.Listener {
             auto.setChecked(false);
             new AlertDialog.Builder(this).setTitle("允许自动发送稳定聊天文字？")
                     .setMessage("目标服务：" + s.settings.endpoint() + "\n模型：" + s.settings.model()
-                            + "\n仅发送识别文字和目标/语气，不发送截图。请确保有权处理聊天。可能产生费用；失败不自动循环重试。可随时取消勾选。A 条件始终禁用模型。")
+                            + "\n仅发送识别文字和目标/语气，不发送截图。连续消息会在本机暂存，前一次请求结束后按最新稳定文字再生成，可能产生额外费用。请确保有权处理聊天。失败不自动循环重试。可随时取消勾选。A 条件始终禁用模型。")
                     .setNegativeButton("不允许", null).setPositiveButton("同意自动发送", (d, w) -> {
                         s.automatic = true; changed();
                     }).show();

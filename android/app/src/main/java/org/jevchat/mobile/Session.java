@@ -47,6 +47,47 @@ public final class Session {
     private long contextRevision;
     long contextRevision() { return contextRevision; }
     private Runnable timeout;
+    // One latest stable snapshot, never a growing list of API requests.
+    private Runnable queuedGeneration;
+    boolean hasQueuedGeneration() { return queuedGeneration != null; }
+
+    private void clearQueuedGeneration() {
+        if (queuedGeneration != null) main.removeCallbacks(queuedGeneration);
+        queuedGeneration = null;
+    }
+
+    private void queueGeneration(long delay, boolean auto, String intent, int reserve) {
+        if (queuedGeneration != null) return;
+        final long revision = contextRevision;
+        final String snapshot = text;
+        final long expires = now() + 35000;
+        queuedGeneration = new Runnable() {
+            public void run() {
+                if (queuedGeneration != this) return;
+                if (revision != contextRevision || !snapshot.equals(text) || research.active
+                        || (capturing && (paused || (revalidating && !uiVisible)))
+                        || (auto && (!automatic || !capturing || uiVisible || manualOverride))) {
+                    clearQueuedGeneration();
+                    return;
+                }
+                long remaining = gate.delayMillis(now());
+                if (now() >= expires) {
+                    clearQueuedGeneration();
+                    autoAttempt = snapshot;
+                    status("新消息仍在本机，上一请求未退出，请手动生成。");
+                    return;
+                }
+                if (gate.busy() || client.busy() || planning || remaining > 0) {
+                    main.postDelayed(this, Math.max(200L, remaining));
+                    return;
+                }
+                clearQueuedGeneration();
+                generate(auto, intent, reserve, null);
+            }
+        };
+        main.postDelayed(queuedGeneration, Math.max(200L, delay));
+        status("新消息已暂存，当前请求和等待间隔结束后会合并生成。");
+    }
     public Session(Context context) { this.context = context; settings = new SettingsStore(context); }
     public long now() { return SystemClock.elapsedRealtime(); }
     public void add(Listener l) { listeners.add(l); }
@@ -54,6 +95,8 @@ public final class Session {
     public void notifyChanged() { for (Listener l : new ArrayList<>(listeners)) l.changed(); }
     public void status(String value) { status = value; notifyChanged(); }
     public void invalidate() {
+        if (hasQueuedGeneration()) autoAttempt = text;
+        clearQueuedGeneration();
         if (gate.busy()) research.generated(generation, 0, Research.Event.generate_obsolete, now());
         planRevision++;
         planning = false; decision = null; voted = false;
@@ -124,9 +167,24 @@ public final class Session {
         if (value.length() > 12000) { unsafeFrame("文字过长，请缩小识别区域"); return; }
         String accepted = stable.offer(value);
         if (stable.changed) {
+            boolean followup = stable.appended && !manualOverride && !research.active && !revalidating;
             revalidating = false;
-            clearContext();
-            status = "画面文字变化，旧候选已废弃；等待两帧稳定（如有试次已中断）";
+            if (followup) {
+                // Hide old controls immediately, but let the already sent request finish.
+                clearQueuedGeneration();
+                contextRevision++;
+                planRevision++;
+                planning = false;
+                decision = null;
+                reply = null;
+                voted = false;
+                text = "";
+                research.clearCandidates();
+                status = "收到后续消息，正在核对新画面…";
+            } else {
+                clearContext();
+                status = "画面文字变化，旧候选已废弃；等待两帧稳定（如有试次已中断）";
+            }
         }
         if (accepted != null && revalidating) {
             revalidating = false;
@@ -135,7 +193,8 @@ public final class Session {
         if (accepted != null && !manualOverride && text.isEmpty()) { text = accepted; status = "本地 OCR 已稳定；说话人不确定，请核对后生成"; }
         else if (value.trim().isEmpty()) status = "未识别到文字：可能空白、受保护画面或区域不合适";
         notifyChanged();
-        if (accepted != null && !manualOverride && automatic && !text.isEmpty() && !autoAttempt.equals(text)) generate(true);
+        if (accepted != null && !manualOverride && automatic && !text.isEmpty()
+                && !hasQueuedGeneration() && !autoAttempt.equals(text)) generate(true);
     }
     public void edit(String value) {
         edit(value, "", "");
@@ -233,6 +292,14 @@ public final class Session {
         if ((!groupAlias.isEmpty() || !groupTarget.isEmpty()) && (research.active || !research.condition.equals("C"))) {
             status("请切换到日常 C 模式再使用群聊助手。"); return;
         }
+        boolean waiting = planning || client.busy() || gate.busy() || gate.delayMillis(now()) > 0;
+        // Manual users authorize only the snapshot they explicitly selected.
+        if (!research.active && waiting && (auto || !autoAttempt.equals(text)
+                || !intent.isEmpty() || (manualOverride && !gate.busy() && !planning))) {
+            queueGeneration(gate.delayMillis(now()), auto, intent, reserve);
+            return;
+        }
+        if (!waiting) clearQueuedGeneration();
         autoAttempt = text; // explicit generation also consumes automatic dedup; failures never loop
         if (planning || client.busy() || gate.busy()) { status("上一请求仍在执行或取消中，请稍后手动重试"); return; }
         // Missing credentials are a synchronous UI state, even before the local runtime starts.
@@ -247,13 +314,16 @@ public final class Session {
         }
         long id = gate.begin(now(), research.condition, research.active, research.trial);
         if (id < 0) { status("生成至少间隔 5 秒；请稍后手动重试"); return; }
+        final long requestRevision = contextRevision;
         voted = false; reply = null; generation = id;
         research.generated(id, 0, Research.Event.generate_start, now());
         status("正在生成，最多 30 秒；可随时取消");
         timeout = () -> {
             if (gate.busy() && generation == id) {
                 research.generated(id, 0, Research.Event.generate_failed, now());
-                gate.cancel(); client.cancel(); reply = null; automatic = false;
+                gate.cancel(); client.cancel(); reply = null;
+                if (requestRevision != contextRevision) return;
+                automatic = false;
                 status("已达 30 秒总预算；请求已废弃，可手动重试");
             }
         };
@@ -265,7 +335,9 @@ public final class Session {
             if (generation != id || !gate.busy()) return;
             main.removeCallbacks(timeout);
             long receivedAt = now();
-            if (!gate.finish(id, receivedAt)) {
+            boolean timely = gate.finish(id, receivedAt);
+            if (requestRevision != contextRevision) return;
+            if (!timely) {
                 research.generated(id, 0, Research.Event.generate_failed, receivedAt);
                 automatic = false;
                 status("响应超出 30 秒预算，已丢弃；请手动重试");

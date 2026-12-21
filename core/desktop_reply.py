@@ -29,8 +29,9 @@ def assist(
     *,
     nickname='',
     focus=None,
+    can_finish=None,
 ):
-    budget = _Budget(30, is_current)
+    budget = _Budget(30, is_current, can_finish)
     budget.check()
     if focus is None and (target or group_reply.scope_needed(messages[-config.context :])):
         focus = group_reply.route(messages, nickname, target, config.context)

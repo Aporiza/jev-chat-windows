@@ -1,5 +1,6 @@
 import ctypes
 import importlib
+import json
 import queue
 import sys
 import tempfile
@@ -363,6 +364,110 @@ class ApplicationTests(unittest.TestCase):
         self.assertTrue(check())
         app.epoch.value += 1
         self.assertFalse(check())
+
+    def test_burst_keeps_first_request_alive_then_generates_for_all_lines_once(self):
+        app = self.app
+        self.frame("A", "baseline")
+        self.frame("A", "append", [("her", None, "说下明天的课")])
+        cfg = types.SimpleNamespace(condition="normal", judge_backend="llm", context=12,
+                                    reply_target=False, llm_key="dummy-secret", relationship="同学",
+                                    style="", goal="", draft_provider="deepseek", draft_base_url="",
+                                    draft_model="test", thinking=False)
+        entered, release = threading.Event(), threading.Event()
+        inputs = []
+
+        def network(*args, **kwargs):
+            inputs.append(json.loads(args[5][0])["chat"])
+            if len(inputs) == 1:
+                entered.set()
+                release.wait(4)
+            quote = "明天的课" if len(inputs) == 1 else "东楼"
+            return json.dumps(dict(action="reply", uncertain=False, quotes=[quote],
+                                   candidates=["收到啦"]))
+
+        with patch("core.desktop_reply.chat", side_effect=network), \
+                patch.object(app.settings, "analysis_settings", return_value=cfg):
+            app.state["wanted"] = ("A", 0)
+            app.start_pending()
+            try:
+                self.assertTrue(entered.wait(2))
+                self.frame("A", "append", [("her", None, "提前了一节")])
+                self.frame("A", "append", [("her", None, "地点也改到东楼了")])
+                due = app.state["wanted"]
+                self.frame("A", "stable")
+                # Let the worker perform multiple validity checks while the API is slow.
+                with self.assertRaises(queue.Empty):
+                    app.results.get(timeout=0.16)
+                self.assertEqual(app.state["wanted"], due)
+                self.assertEqual(len(inputs), 1)
+            finally:
+                release.set()
+            app.results.put(app.results.get(timeout=2))
+            app.state["wanted"] = ("A", 0)
+            app.tick()
+            app.ov.show.assert_not_called()
+            app.results.put(app.results.get(timeout=2))
+            app.tick()
+            self.assertEqual(len(inputs), 2)
+            self.assertEqual(inputs[-1], "对方：说下明天的课\n对方：提前了一节\n对方：地点也改到东楼了")
+            self.assertIsNone(app.state["wanted"])
+            app.ov.show.assert_called_once()
+            self.assertTrue(app.can_fill(app.ov.show.call_args.args[0]))
+
+    def test_stable_ocr_after_slow_result_does_not_repeat_request(self):
+        app = self.app
+        self.frame("A", "baseline")
+        self.frame("A", "append", [("her", None, "刚到")])
+        old = app.state["version"]
+        app.state.update(inflight=old, wanted=None)
+        self.frame("A", "stable")
+        app.results.put(("ok", {"candidates": ["好"]}, old))
+        app.tick()
+        app.ov.show.assert_called_once()
+        self.assertTrue(app.can_fill(app.ov.show.call_args.args[0]))
+        self.assertIsNone(app.state["wanted"])
+
+    def test_stable_redraw_after_success_keeps_current_suggestion(self):
+        app = self.app
+        first = self.generate()
+        self.frame("A", "stable")
+        current = app.chat_of("A")["result"]
+        self.assertTrue(app.can_fill(current))
+        self.assertFalse(app.can_fill(first))
+        self.assertIsNone(app.state["wanted"])
+
+    def test_completion_before_ocr_arrives_keeps_wakeup_until_verified(self):
+        app = self.app
+        self.frame("A", "baseline")
+        self.frame("A", "append", [("her", None, "在吗")])
+        old = app.state["version"]
+        app.state.update(inflight=old, wanted=None)
+        app.epoch.value += 1
+        app.results.put(("obsolete", None, old))
+        app.tick()
+        self.assertTrue(app.state["wanted"])
+        self.frame("A", "stable")
+        self.assertTrue(app.state["wanted"])
+        self.frame("", "unknown")
+        self.assertIsNone(app.state["wanted"])
+
+    def test_queued_followup_cannot_cross_chat_or_outgoing_reply(self):
+        for title in ("A", "B"):
+            app = self.app
+            self.frame("A", "baseline")
+            self.frame("A", "append", [("her", None, "第一条")])
+            old = app.state["version"]
+            app.state.update(inflight=old, wanted=None)
+            self.frame("A", "append", [("her", None, "第二条")])
+            self.assertTrue(app.state["wanted"])
+            if title == "A":
+                self.frame("A", "append", [("me", None, "好")])
+            else:
+                self.frame("B", "baseline")
+            app.results.put(("ok", {"candidates": ["过时"]}, old))
+            app.tick()
+            self.assertIsNone(app.state["wanted"])
+            app.ov.show.assert_not_called()
 
     def test_burst_is_debounced_and_captures_latest_messages_and_settings(self):
         app = self.app

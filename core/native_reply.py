@@ -79,6 +79,11 @@ def plan(message, intent='', reserve=None):
         _, prompt = prepare(message, intent or None, reserve, None, native=True)
     except Problem:
         raise ValueError('请重新选择意图或时间') from None
+    if len(turns) >= 2 and turns[-2][0] == turns[-1][0]:
+        prompt += (
+            '同一成员连续发言时，请结合前面的提问和后续补充，合并回应仍未解决的问题。'
+            '明确更正以最新消息为准，已撤销的请求不要继续答应。'
+        )
     return dict(status='ready', prompt=prompt)
 
 

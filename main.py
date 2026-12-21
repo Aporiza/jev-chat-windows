@@ -66,6 +66,31 @@ def is_current(version):
             and capture_on.is_set() and epoch.value == version.frame)
 
 
+def same_conversation(version, current):
+    """A new baseline increments target_rev even when the next chat has the same title."""
+    return (current is not None and version.session == current.session
+            and version.title == current.title and version.target == current.target
+            and version.config == current.config)
+
+
+def can_finish_request(version):
+    """Keep a dispatched request alive across incoming messages, never across a switch."""
+    current = state["version"]
+    if research.active:
+        return is_current(version)
+    return (capture_on.is_set() and same_conversation(version, current)
+            and chats[version.title]["eligible"])
+
+
+def matching_frame(version):
+    """Only a verified redraw with identical message revision may reuse an answer."""
+    current = state["version"]
+    if (not research.active and same_conversation(version, current)
+            and version.messages == current.messages and is_current(current)):
+        return current
+    return version
+
+
 def can_fill(result):
     version = result.get("version") if result else None
     return bool(research.model_allowed and is_current(version) and ov.current_chat() == version.title
@@ -177,9 +202,16 @@ def on_toggle_capture(on):
 
 def analyze_bg(messages, version, config, target, *, intent="", reserve=None, memory="{}",
                focus=None, group_key=None):
+    def current():
+        return is_current(matching_frame(version))
+
+    def receiving():
+        return can_finish_request(version)
+
     try:
         if (focus and not focus.target) or (getattr(config, "condition", "normal") == "normal" and config.judge_backend == "llm"):
-            result = assist(messages, config, target, intent, reserve, memory, lambda: is_current(version), focus=focus)
+            result = assist(messages, config, target, intent, reserve, memory, current,
+                            focus=focus, can_finish=receiving)
         else:
             result = analyze(
                 focus.rows if focus else messages, config.relationship, context=config.context, model=config.draft_model or None,
@@ -188,7 +220,7 @@ def analyze_bg(messages, version, config, target, *, intent="", reserve=None, me
                 jev_provider=config.jev_provider, jev_model=config.jev_model or None,
                 goal=config.goal, jev_key=config.jev_key, llm_key=config.llm_key,
                 judge_backend=config.judge_backend, condition=getattr(config, "condition", "normal"),
-                is_current=lambda: is_current(version))
+                is_current=current, can_finish=receiving)
         if focus:
             result["group_key"] = group_key
             if any("@" in t or "＠" in t for t in result.get("candidates", [])):
@@ -466,8 +498,12 @@ def accept_frame(stamp, title, layout, transition, new, visible):
         discard_research_candidates()
         research.end_trial("aborted")
         ov.set_research_state(research)
-    old_work = state["wanted"] or state["inflight"]
-    state.update(version=None, layout=None, wanted=None, chat=title)
+    # History stores the messages. One pending wake-up represents the entire burst.
+    # Redraws must neither consume the wake-up nor restart its debounce timer.
+    continuing = bool(title and title == previous and transition in ("append", "stable"))
+    if not continuing:
+        state.update(version=None, wanted=None)
+    state.update(layout=None, chat=title)
     ov.invalidate_replies()
     if title != previous:
         ov.set_chat(title)
@@ -519,10 +555,24 @@ def accept_frame(stamp, title, layout, transition, new, visible):
     state["layout"] = layout
     update_version(stamp, title)
     if new and not chat["eligible"]:
+        state["wanted"] = None
         ov.set_busy(False)
         ov.set_status("你已回复，等待对方的新消息")
-    elif new or (old_work and title == previous):
+    elif new:
         schedule(title)
+        active = state["inflight"]
+        if active and same_conversation(active, state["version"]) and not research.active:
+            ov.set_status("新消息已暂存，当前请求结束后会合并更新建议。", "busy")
+    elif research.active and state["inflight"] and continuing:
+        schedule(title)
+    elif (transition == "stable" and not research.active and not state["inflight"]
+          and not state["wanted"] and chat["eligible"] and chat["result"]):
+        cached = chat["result"]
+        previous_version = cached.get("version")
+        if previous_version and matching_frame(previous_version) == state["version"]:
+            chat["result"] = dict(cached, version=state["version"])
+            if ov.current_chat() == title:
+                ov.show(chat["result"])
 
 
 def drain():
@@ -564,13 +614,21 @@ def tick():
             ov.set_update(*update_result.get_nowait())
         while not results.empty():
             kind, result, version = results.get_nowait()
+            original = version
+            version = matching_frame(original)
             gid = research_generation_end(version, "obsolete" if not is_current(version)
                                     else "failed" if kind == "error" else
                                     result.get("status", "ok") if result else "obsolete",
                                     len(result.get("candidates", [])) if result else 0)
-            if state["inflight"] == version:
+            if state["inflight"] == original:
                 state["inflight"] = None
                 ov.set_busy(False)
+                # The capture epoch can advance before OCR delivers the corresponding
+                # frame. Preserve a wake-up until that frame is verified or discarded.
+                if (not research.active and not state["wanted"]
+                        and (not is_current(version) or kind == "obsolete")
+                        and can_finish_request(original)):
+                    schedule(original.title)
             if not is_current(version):
                 continue
             if kind == "ok":

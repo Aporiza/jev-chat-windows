@@ -27,16 +27,19 @@ class ObsoleteAnalysis(Exception):
 
 
 class _Budget:
-    def __init__(self, timeout, is_current):
+    def __init__(self, timeout, is_current, can_finish=None):
         self.deadline = monotonic() + timeout
         self.is_current = is_current
+        self.can_finish = can_finish or is_current
 
     def check(self):
         if not self.is_current():
             raise ObsoleteAnalysis
 
-    def remaining(self):
-        self.check()
+    def remaining(self, *, receiving=False):
+        # A later message may queue behind a physical request, but cannot authorize a new one.
+        if not (self.can_finish if receiving else self.is_current)():
+            raise ObsoleteAnalysis
         remaining = self.deadline - monotonic()
         if remaining <= 0:
             raise JevError("已达到生成时限")
@@ -66,7 +69,7 @@ class _Budget:
             raise
         while True:
             try:
-                ok, value = output.get(timeout=min(0.05, self.remaining()))
+                ok, value = output.get(timeout=min(0.05, self.remaining(receiving=True)))
             except Empty:
                 continue
             self.remaining()
@@ -94,7 +97,7 @@ def analyze(messages: list, relationship: str, model: str | None = None,
             thinking: bool = False, jev_provider: str = "openrouter",
             jev_model: str | None = None, *, goal: str = "", is_current=lambda: True,
             jev_key: str | None = None, llm_key: str | None = None,
-            judge_backend: str = "llm", condition: str = "normal") -> dict:
+            judge_backend: str = "llm", condition: str = "normal", can_finish=None) -> dict:
     """按总时限生成建议。best_index 为 None 表示没有可信排序。"""
     if condition not in ("normal", "A", "B", "C"):
         raise ValueError("未知交互条件")
@@ -103,7 +106,7 @@ def analyze(messages: list, relationship: str, model: str | None = None,
     if judge_backend not in ("llm", "jev"):
         raise ValueError("未知判断后端")
     started = monotonic()
-    budget = _Budget(timeout, is_current)
+    budget = _Budget(timeout, is_current, can_finish)
     state = build_state(messages, relationship, keep=context, reply_to=reply_to, goal=goal)
     answers, usage, stages = {}, {}, {}
     explanation = {"evidence": [], "limitations": LIMITATION, "warning": ""}

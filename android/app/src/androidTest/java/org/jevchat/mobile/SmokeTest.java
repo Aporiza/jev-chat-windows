@@ -410,6 +410,70 @@ public class SmokeTest {
             } finally { s.capturing = false; s.stop(); }
         });
     }
+    @Test public void incomingBurstWaitsForBusyRequestThenDrainsOnlyLatestText() throws Exception {
+        Session s = new Session(context);
+        main(() -> {
+            s.capturing = true;
+            s.ocr("第一条"); s.ocr("第一条");
+            long id = s.gate.begin(s.now() - 6000, "C", false, false);
+            assertTrue(id > 0);
+            s.automatic = true;
+            for (String frame : new String[]{"第一条\n第二条", "第一条\n第二条\n第三条"}) {
+                s.ocr(frame);
+                assertTrue(s.gate.busy());
+                assertNull(s.reply);
+                s.ocr(frame);
+                assertTrue(s.hasQueuedGeneration());
+            }
+            assertEquals("第一条\n第二条\n第三条", s.text);
+            assertTrue(s.gate.finish(id, s.now()));
+        });
+        // Missing test credentials make the one deferred attempt visible without any network.
+        waitFor(() -> !s.hasQueuedGeneration(), 5000);
+        main(() -> {
+            assertFalse(s.hasQueuedGeneration());
+            assertTrue(s.status.contains("未配置运行时密钥"));
+            s.status("无重复");
+            s.ocr("第一条\n第二条\n第三条");
+            assertEquals("无重复", s.status);
+            s.stop();
+        });
+    }
+
+    @Test public void manualGenerationDoesNotAuthorizeFutureMessages() {
+        main(() -> {
+            Session s = new Session(context);
+            s.capturing = true;
+            s.ocr("第一条"); s.ocr("第一条");
+            s.gate.begin(s.now(), "C", false, false);
+            s.ocr("第一条\n改到明天"); s.ocr("第一条\n改到明天");
+            assertTrue(s.gate.busy());
+            assertFalse(s.hasQueuedGeneration());
+            s.generate(false);
+            assertTrue(s.hasQueuedGeneration());
+            s.invalidate();
+            assertFalse(s.hasQueuedGeneration());
+            s.stop();
+        });
+    }
+
+    @Test public void switchingChatsCancelsDeferredGeneration() {
+        main(() -> {
+            Session s = new Session(context);
+            s.capturing = true;
+            s.ocr("你好"); s.ocr("你好");
+            s.gate.begin(s.now(), "C", false, false);
+            s.automatic = true;
+            s.ocr("你好\n在吗"); s.ocr("你好\n在吗");
+            assertTrue(s.hasQueuedGeneration());
+            s.switchChat();
+            assertFalse(s.hasQueuedGeneration());
+            assertFalse(s.gate.busy());
+            assertTrue(s.text.isEmpty());
+            s.stop();
+        });
+    }
+
     @Test public void groupEditorClearsMemberWhenSwitchingChats() {
         try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
             main(() -> session().edit("小林：@小禾 车票拿到了吗？"));

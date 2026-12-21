@@ -4,8 +4,9 @@ package org.jevchat.mobile;
 public final class GenerationGate {
     private long token, deadline, lastStart = -10000;
     private boolean busy;
+    public long delayMillis(long now) { return Math.max(0L, 5000 - (now - lastStart)); }
     public long begin(long now, String condition, boolean trialRequired, boolean trialActive) {
-        if (!allowed(condition, trialRequired, trialActive) || busy || now - lastStart < 5000) return -1;
+        if (!allowed(condition, trialRequired, trialActive) || busy || delayMillis(now) > 0) return -1;
         busy = true; deadline = now + 30000; lastStart = now;
         return ++token;
     }

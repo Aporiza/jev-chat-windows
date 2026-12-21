@@ -137,6 +137,14 @@ class GroupFocusTests(unittest.TestCase):
         self.assertEqual(json.loads(mobile_plan(text, '', -1, '木木', '夏'))['target'], '夏')
         self.assertNotIn('target', json.loads(mobile_plan('晚上好', '', -1)))
 
+    def test_followup_updates_are_answered_together(self):
+        group_text = '小林：@小禾 周五几点见？\n小雨：我在门口\n小林：改成周六了'
+        plan = json.loads(mobile_plan(group_text, 'clarify', -1, '小禾', ''))
+        self.assertEqual(plan['chat'], '小林：周五几点见？\n小林：改成周六了')
+        self.assertIn('合并回应', plan['prompt'])
+        self.assertNotIn('合并回应', json.loads(mobile_plan('我：在吗\n小林：在的', '', -1))['prompt'])
+        self.assertEqual(json.loads(mobile_plan('对方：能帮我值班吗？\n对方：是明天', '', -1))['status'], 'decision')
+
     def test_no_unanswered_revival_or_invented_bubble(self):
         rows = [incoming('林', '@木木 今晚几点？'), incoming('夏', '我到家啦')]
         self.assertIsNone(group.route(rows, '木木', fresh=1).target)

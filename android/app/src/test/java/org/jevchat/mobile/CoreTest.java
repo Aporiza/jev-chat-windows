@@ -5,6 +5,32 @@ import java.util.Map;
 import static org.junit.Assert.*;
 
 public class CoreTest {
+    @Test public void appendedOcrMustExtendTheWholePreviousScreen() {
+        StableText s = new StableText();
+        s.offer("小林：改到下午");
+        s.offer("小林：改到下午\n小林：五点");
+        assertTrue(s.appended);
+        s.offer("小林：改到下午\n小林：五点");
+        assertFalse(s.appended);
+        s.offer("小林：改到下午\n小林：五点半");
+        assertFalse(s.appended);
+        s.offer("小林：五点半\n小林：改到明天");
+        assertFalse(s.appended);
+        s.reset();
+        s.offer("别的聊天");
+        assertFalse(s.appended);
+    }
+
+    @Test public void cooldownCanBeRescheduledExactlyOnceReady() {
+        GenerationGate g = new GenerationGate();
+        long id = g.begin(1000, "C", false, false);
+        assertTrue(g.finish(id, 2000));
+        assertEquals(4000, g.delayMillis(2000));
+        assertEquals(1, g.delayMillis(5999));
+        assertEquals(0, g.delayMillis(6000));
+        assertTrue(g.begin(6000, "C", false, false) > id);
+    }
+
     private static final String GOOD = "{\"action\":\"reply\",\"uncertain\":true,\"quotes\":[\"明天\"],\"candidates\":[\"好的\"]}";
     private void rejects(Runnable run) {
         try { run.run(); fail("must reject"); } catch (IllegalArgumentException expected) { }
